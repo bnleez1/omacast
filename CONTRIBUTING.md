@@ -3,6 +3,7 @@
 Thanks for helping. Omacast is a small, unofficial community app for Omarchy/Hyprland, so changes that keep it simple and native are the easiest to accept.
 
 ## Before you start
+- Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - For anything bigger than a small fix, open an issue first so we can agree on the approach.
 - Security problems: please don't open a public issue; see [SECURITY.md](SECURITY.md).
 
