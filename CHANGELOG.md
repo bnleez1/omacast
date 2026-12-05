@@ -2,6 +2,8 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
 ## [0.1.0] - 2026-12-05
 
 First public release.
@@ -12,6 +14,7 @@ First public release.
 - Crash-safe fragmented MP4 recording with VA-API H.264 and libx264 fallback, pause/resume.
 - Headless CLI (`omacast status|devices|check|preset reset|skill install`).
 - English and Danish translations.
+- Agent skill kept as `skills/omacast/SKILL.md` and built in; `omacast skill install` copies it.
 
 ### Changed
 - Device auto-selection uses the system's default microphone and camera instead of specific hardware models; saved configs with the old `auto_mv7` id are migrated to `auto_mic` automatically.

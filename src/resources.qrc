@@ -8,5 +8,6 @@
         <file alias="omacast.svg">../share/omacast.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="SKILL.md">../skills/omacast/SKILL.md</file>
     </qresource>
 </RCC>

@@ -57,7 +57,7 @@ omacast status [--json]       # Show saved studio configuration and sources
 omacast devices [--json]      # List microphones, desktop outputs, cameras, displays, and windows
 omacast check [--json]        # Verify FFmpeg, VA-API/x264/AAC encoders, Wayland capture, and output folder
 omacast preset reset [--json] # Restore the default 3-source studio (screen, webcam, filtered mic)
-omacast skill install         # Install the omacast agent skill under ~/.config/agents/skills/omacast/
+omacast skill install         # Install the agent skill (skills/omacast/SKILL.md) under ~/.config/agents/skills/omacast/
 ```
 
 ## Keyboard Shortcuts
@@ -79,7 +79,7 @@ omacast skill install         # Install the omacast agent skill under ~/.config/
 
 ## Contributing
 
-Issues and pull requests are welcome. Please run `./bin/test` before opening a pull request, and keep user-facing strings in `src/i18n/en.json` (other languages fall back to English).
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

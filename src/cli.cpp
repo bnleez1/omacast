@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QFile>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <cstdio>
@@ -49,18 +50,13 @@ int printHelp() {
 }
 
 int installSkill() {
-    const QString skillText = QStringLiteral(
-        "---\n"
-        "name: omacast\n"
-        "description: Inspect and manage Omacast studio presets, audio DSP filters, and device readiness from the CLI.\n"
-        "---\n\n"
-        "# Omacast CLI\n\n"
-        "Use `omacast` headless subcommands with `--json` when scripting or checking studio state:\n\n"
-        "- `omacast check --json` — Verify FFmpeg, VA-API/x264 encoders, PipeWire, Wayland screencopy, and output folder.\n"
-        "- `omacast devices --json` — Enumerate microphones, desktop `.monitor` sinks, cameras, monitors, and windows.\n"
-        "- `omacast status --json` — Print the saved `studio.json` sources, filter preset, canvas size, and FPS.\n"
-        "- `omacast preset reset --json` — Restore the default 3-source scene (Screen Capture, Webcam PiP, filtered microphone).\n"
-        "- `omacast open` — Launch the Omacast desktop studio.\n");
+    // The skill's source of truth is skills/omacast/SKILL.md, compiled in as a resource.
+    QFile source(QStringLiteral(":/SKILL.md"));
+    if (!source.open(QIODevice::ReadOnly)) {
+        printErr(QStringLiteral("Built-in skill file is missing"));
+        return 1;
+    }
+    const QByteArray payload = source.readAll();
 
     const QString destDir = QDir::homePath() + QStringLiteral("/.config/agents/skills/omacast");
     if (!QDir().mkpath(destDir)) {
@@ -74,7 +70,6 @@ int installSkill() {
         printErr(QStringLiteral("Failed to write %1: %2").arg(destPath, file.errorString()));
         return 1;
     }
-    const QByteArray payload = skillText.toUtf8();
     if (file.write(payload) != payload.size() || !file.commit()) {
         printErr(QStringLiteral("Failed to commit %1").arg(destPath));
         return 1;

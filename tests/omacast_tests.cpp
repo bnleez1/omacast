@@ -258,6 +258,14 @@ private slots:
         QCOMPARE(rnOut.size(), size_t(4800) * 2);
     }
 
+    void agentSkillIsBuiltIn() {
+        QFile skill(QStringLiteral(":/SKILL.md"));
+        QVERIFY(skill.open(QIODevice::ReadOnly));
+        const QByteArray text = skill.readAll();
+        QVERIFY(text.startsWith("---\nname: omacast\n"));
+        QVERIFY(text.contains("omacast check --json"));
+    }
+
     void legacyMicrophoneIdIsMigrated() {
         QJsonObject obj{{"type", "microphone"}, {"deviceId", "auto_mv7"}};
         const SourceItem old = SourceItem::fromJson(obj);

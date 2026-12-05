@@ -1,0 +1,32 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Omacast is an unofficial community app; please don't report its bugs to Omarchy."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of `omacast check --json`
+      description: Remove anything you consider private before posting.
+      render: json
+  - type: input
+    id: version
+    attributes:
+      label: Omacast version
+      placeholder: "omacast --version"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: "e.g. Omarchy 4, Hyprland 0.5x, Intel iGPU"
