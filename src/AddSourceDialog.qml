@@ -42,13 +42,13 @@ Dialog {
             return list
         }
         if (t === 3) {
-            const list = [{ id: "auto_mv7", name: qsTr("Shure MV7 (Auto)") }]
+            const list = [{ id: "auto_mic", name: qsTr("Default Microphone (Auto)") }]
             for (const d of backend.devices.audioInputs)
                 list.push({ id: d.id, name: d.name })
             return list
         }
         if (t === 2) {
-            const list = [{ id: "auto_camera", name: qsTr("Logitech C922 (Auto)") }]
+            const list = [{ id: "auto_camera", name: qsTr("Default Webcam (Auto)") }]
             for (const c of backend.devices.cameras)
                 list.push({ id: c.id, name: c.name })
             return list

@@ -331,15 +331,9 @@ QString DeviceManager::resolveAudioDevice(const QString &configuredId, bool isDe
         return configuredId;
     }
 
-    if (configuredId.isEmpty() || configuredId == QLatin1String("auto_mv7")) {
-        for (const QVariant &v : m_audioInputs) {
-            const QVariantMap m = v.toMap();
-            const QString id = m.value("id").toString();
-            const QString name = m.value("name").toString();
-            if (id.contains(QLatin1String("MV7"), Qt::CaseInsensitive)
-                || name.contains(QLatin1String("MV7"), Qt::CaseInsensitive))
-                return id;
-        }
+    // "auto_mv7" is the pre-0.1 id for the same automatic choice; still accepted.
+    if (configuredId.isEmpty() || configuredId == QLatin1String("auto_mic")
+        || configuredId == QLatin1String("auto_mv7")) {
         if (!m_defaultSource.isEmpty() && !m_defaultSource.endsWith(QLatin1String(".monitor")))
             return m_defaultSource;
         if (!m_audioInputs.isEmpty())
@@ -352,11 +346,6 @@ QString DeviceManager::resolveAudioDevice(const QString &configuredId, bool isDe
 QString DeviceManager::resolveCameraId(const QString &configuredId) const {
     QMutexLocker locker(&m_mutex);
     if (configuredId.isEmpty() || configuredId == QLatin1String("auto_camera")) {
-        for (const QVariant &v : m_cameras) {
-            const QVariantMap m = v.toMap();
-            if (m.value("name").toString().contains(QLatin1String("C922"), Qt::CaseInsensitive))
-                return m.value("id").toString();
-        }
         for (const QVariant &v : m_cameras) {
             const QVariantMap m = v.toMap();
             if (m.value("isDefault").toBool())
@@ -378,7 +367,8 @@ QString DeviceManager::describeDevice(const QString &configuredId, int sourceTyp
             if (m.value("id").toString() == resolved)
                 return m.value("name").toString();
         }
-        return configuredId == QLatin1String("auto_mv7") ? tr("Default Microphone (Auto)") : resolved;
+        return (configuredId == QLatin1String("auto_mic") || configuredId == QLatin1String("auto_mv7"))
+            ? tr("Default Microphone (Auto)") : resolved;
     }
     if (sourceType == SceneModel::DesktopAudio) {
         const QString resolved = resolveAudioDevice(configuredId, true);

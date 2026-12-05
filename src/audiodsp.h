@@ -43,14 +43,14 @@ struct AudioFilterChain {
     double limiterThresholdDb = -6.0;
     double limiterReleaseMs = 60.0;
 
-    static AudioFilterChain shureMv7Preset();
+    static AudioFilterChain voicePreset();
     static AudioFilterChain flatPreset();
 
     int enabledStageCount() const;
     QJsonObject toJson() const;
     static AudioFilterChain fromJson(const QJsonObject &obj);
     QVariantMap toVariantMap() const;
-    static AudioFilterChain fromVariantMap(const QVariantMap &map, const AudioFilterChain &fallback = shureMv7Preset());
+    static AudioFilterChain fromVariantMap(const QVariantMap &map, const AudioFilterChain &fallback = voicePreset());
 
     bool operator==(const AudioFilterChain &other) const;
     bool operator!=(const AudioFilterChain &other) const { return !(*this == other); }

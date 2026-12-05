@@ -191,19 +191,19 @@ class OmacastTests : public QObject {
 private slots:
     void initTestCase() { QQuickStyle::setStyle("Material"); }
 
-    void dspMv7PresetAndStages() {
-        const AudioFilterChain mv7 = AudioFilterChain::shureMv7Preset();
-        QCOMPARE(mv7.enabledStageCount(), 5);
-        QCOMPARE(mv7.gateCloseDb, -40.0);
-        QCOMPARE(mv7.gateOpenDb, -35.0);
-        QCOMPARE(mv7.gateAttackMs, 25.0);
-        QCOMPARE(mv7.gateHoldMs, 200.0);
-        QCOMPARE(mv7.gateReleaseMs, 150.0);
-        QCOMPARE(mv7.suppressMethod, QString("speex"));
-        QCOMPARE(mv7.eqLowDb, 2.0);
-        QCOMPARE(mv7.compRatio, 4.0);
-        QCOMPARE(mv7.compOutputGainDb, 7.0);
-        QCOMPARE(mv7.limiterThresholdDb, -6.0);
+    void dspVoicePresetAndStages() {
+        const AudioFilterChain voice = AudioFilterChain::voicePreset();
+        QCOMPARE(voice.enabledStageCount(), 5);
+        QCOMPARE(voice.gateCloseDb, -40.0);
+        QCOMPARE(voice.gateOpenDb, -35.0);
+        QCOMPARE(voice.gateAttackMs, 25.0);
+        QCOMPARE(voice.gateHoldMs, 200.0);
+        QCOMPARE(voice.gateReleaseMs, 150.0);
+        QCOMPARE(voice.suppressMethod, QString("speex"));
+        QCOMPARE(voice.eqLowDb, 2.0);
+        QCOMPARE(voice.compRatio, 4.0);
+        QCOMPARE(voice.compOutputGainDb, 7.0);
+        QCOMPARE(voice.limiterThresholdDb, -6.0);
 
         // 1. Noise Gate gates -50 dBFS noise and passes -18 dBFS speech-level tone.
         AudioDspProcessor gateDsp(2);
@@ -238,9 +238,9 @@ private slots:
         const double highGainRatio = measureRms(highOut, 1440) / measureRms(highIn, 1440);
         QVERIFY(lowGainRatio > highGainRatio * 1.15);
 
-        // 3. Full MV7 chain with Speex + RNNoise + Limiter strictly clamps 0 dBFS below -6 dBFS (~0.5012).
+        // 3. Full voice-preset chain with Speex + RNNoise + Limiter strictly clamps 0 dBFS below -6 dBFS (~0.5012).
         AudioDspProcessor fullDsp(2);
-        fullDsp.setChain(mv7);
+        fullDsp.setChain(voice);
         const auto hot = makeStereoSine(300.0, 1.0, 9600);
         AudioMeterReading meter;
         const auto hotOut = fullDsp.process(hot.data(), 9600, &meter);
@@ -251,11 +251,19 @@ private slots:
         QVERIFY(meter.peakDb <= -5.8);
 
         // RNNoise branch executes cleanly too.
-        AudioFilterChain rnChain = mv7;
+        AudioFilterChain rnChain = voice;
         rnChain.suppressMethod = QStringLiteral("rnnoise");
         fullDsp.setChain(rnChain);
         const auto rnOut = fullDsp.process(speech.data(), 4800);
         QCOMPARE(rnOut.size(), size_t(4800) * 2);
+    }
+
+    void legacyMicrophoneIdIsMigrated() {
+        QJsonObject obj{{"type", "microphone"}, {"deviceId", "auto_mv7"}};
+        const SourceItem old = SourceItem::fromJson(obj);
+        QCOMPARE(old.deviceId, QString("auto_mic"));
+        obj.insert("deviceId", "alsa_input.some-usb-mic");
+        QCOMPARE(SourceItem::fromJson(obj).deviceId, QString("alsa_input.some-usb-mic"));
     }
 
     void sceneDefaultsAddTypesAndPersistence() {

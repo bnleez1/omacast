@@ -159,10 +159,10 @@ Rectangle {
             }
 
             Button {
-                text: qsTr("Reset MV7")
+                text: qsTr("Reset Voice Preset")
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
-                onClicked: backend.scene.resetAudioFiltersToMv7("")
+                onClicked: backend.scene.resetAudioFiltersToVoicePreset("")
             }
 
             Button {

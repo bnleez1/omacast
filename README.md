@@ -1,5 +1,7 @@
 # Omacast
 
+> **Unofficial community app; not affiliated with Omarchy, Omacom, 37signals, etc.** It is built for [Omarchy](https://omarchy.org) Linux and follows the look of its apps, but it is not part of Omarchy and is not endorsed by its authors.
+
 ![Omacast](screenshot.png)
 
 A single-window screen, webcam, and filtered-microphone recording studio built natively for Omarchy Linux — with zero floating docks.
@@ -8,9 +10,9 @@ A single-window screen, webcam, and filtered-microphone recording studio built n
 
 Omacast opens straight into a ready-to-record `1920×1080` @ `60 FPS` studio scene (and can be snapped back at any time with **Reset Default Studio**):
 
-1. **Screen Capture** (`locked` background layer, `0,0 1920×1080`): Native Wayland capture via `zwlr_screencopy_manager_v1` (with `QScreenCapture` fallback), supporting monitor selection (`HDMI-A-1`, `HDMI-A-2`) and screen region picking (`omarchy-capture-region` / `slurp`).
-2. **Webcam PiP** (bottom-right overlay, `1440,740 440×310`, adjustable crop): Auto-selects `C922 Pro Stream Webcam` (or the default camera) using smooth `30 FPS` `MJPG`/`NV12` capture with drag, corner-resize, and quick corner-snap buttons.
-3. **Microphone** (48 kHz PipeWire/PulseAudio input): Auto-selects `Shure MV7` (or the default non-monitor input) preloaded with a real-time 5-stage DSP chain:
+1. **Screen Capture** (`locked` background layer, `0,0 1920×1080`): Native Wayland capture via `zwlr_screencopy_manager_v1` (with `QScreenCapture` fallback), supporting monitor selection (e.g. `HDMI-A-1`) and screen region picking (`omarchy-capture-region` / `slurp`).
+2. **Webcam PiP** (bottom-right overlay, `1440,740 440×310`, adjustable crop): Auto-selects the system's default camera using smooth `30 FPS` `MJPG`/`NV12` capture with drag, corner-resize, and quick corner-snap buttons.
+3. **Microphone** (48 kHz PipeWire/PulseAudio input): Auto-selects the system's default microphone, preloaded with a real-time 5-stage **voice preset** (tuned on a USB dynamic broadcast mic; adjust it in the Filters drawer):
    - **Noise Gate**: Close `-40.0 dB`, Open `-35.0 dB`, Attack `25 ms`, Hold `200 ms`, Release `150 ms`
    - **Noise Suppression**: `SpeexDSP` (`-30 dB`) or `RNNoise` neural speech denoising
    - **3-Band Equalizer**: Low `+2.0 dB` (100 Hz), Mid `0.0 dB` (1 kHz), High `0.0 dB` (5 kHz)
@@ -29,6 +31,17 @@ Recordings write crash-safe fragmented MP4 via hardware Intel VA-API (`h264_vaap
 - **Text / Lower Third**: Styled title and subtitle banner rendered identically in preview and recorded MP4.
 - **Extra Webcam / Microphone**: Add secondary cameras or audio inputs.
 
+## Requirements
+
+Omacast targets **Omarchy / Arch Linux on Hyprland** (any wlroots-based Wayland compositor should mostly work; X11 and GNOME/KDE are not supported).
+
+```bash
+sudo pacman -S --needed cmake qt6-base qt6-declarative qt6-multimedia qt6-svg \
+  wayland libpulse speexdsp rnnoise ffmpeg slurp
+```
+
+Optional: Intel VA-API drivers (`intel-media-driver`) for hardware H.264 encoding; without them Omacast falls back to `libx264`. On Omarchy, `omarchy-capture-region`, `omaview`, and `omacut` are used when present.
+
 ## Build, Test & Install
 
 ```bash
@@ -43,7 +56,7 @@ cmake --install build --prefix ~/.local
 omacast status [--json]       # Show saved studio configuration and sources
 omacast devices [--json]      # List microphones, desktop outputs, cameras, displays, and windows
 omacast check [--json]        # Verify FFmpeg, VA-API/x264/AAC encoders, Wayland capture, and output folder
-omacast preset reset [--json] # Restore the default 3-source Shure MV7 studio preset
+omacast preset reset [--json] # Restore the default 3-source studio (screen, webcam, filtered mic)
 omacast skill install         # Install the omacast agent skill under ~/.config/agents/skills/omacast/
 ```
 
@@ -63,3 +76,13 @@ omacast skill install         # Install the omacast agent skill under ~/.config/
 | `?` / `F1` | Show or hide keyboard shortcuts |
 | `Escape` | Close active drawer or popup |
 | `Q` / `Ctrl+Q` | Quit |
+
+## Contributing
+
+Issues and pull requests are welcome. Please run `./bin/test` before opening a pull request, and keep user-facing strings in `src/i18n/en.json` (other languages fall back to English).
+
+## License
+
+[MIT](LICENSE) © 2026 Benjamin L. Stewart. Starter files come from the Omarchy app templates (MIT, © David Heinemeier Hansson). Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+"Omarchy" is a trademark of its respective owner and is used here only to describe compatibility.

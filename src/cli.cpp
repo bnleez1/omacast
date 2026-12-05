@@ -42,7 +42,7 @@ int printHelp() {
         "  omacast status [--json]       Show current studio configuration and sources\n"
         "  omacast devices [--json]      List detected microphones, desktop monitors, cameras, displays, and windows\n"
         "  omacast check [--json]        Verify FFmpeg, encoders, PipeWire, Wayland capture, and output directory\n"
-        "  omacast preset reset [--json] Reset studio.json to the default 3-source MV7 workflow\n"
+        "  omacast preset reset [--json] Reset studio.json to the default 3-source studio\n"
         "  omacast skill install         Install the omacast agent skill under ~/.config/agents/skills/omacast/\n"
         "  omacast --help | --version    Show help or version"));
     return 0;
@@ -59,7 +59,7 @@ int installSkill() {
         "- `omacast check --json` — Verify FFmpeg, VA-API/x264 encoders, PipeWire, Wayland screencopy, and output folder.\n"
         "- `omacast devices --json` — Enumerate microphones, desktop `.monitor` sinks, cameras, monitors, and windows.\n"
         "- `omacast status --json` — Print the saved `studio.json` sources, filter preset, canvas size, and FPS.\n"
-        "- `omacast preset reset --json` — Restore the default 3-source scene (Screen Capture, Webcam PiP, MV7 Filtered Mic).\n"
+        "- `omacast preset reset --json` — Restore the default 3-source scene (Screen Capture, Webcam PiP, filtered microphone).\n"
         "- `omacast open` — Launch the Omacast desktop studio.\n");
 
     const QString destDir = QDir::homePath() + QStringLiteral("/.config/agents/skills/omacast");
@@ -239,7 +239,7 @@ int Cli::run(const QStringList &args, const QString &configDir) {
             }
             return 0;
         }
-        printErr(QStringLiteral("Unknown preset subcommand '%1'. Expected 'reset' or 'mv7'.").arg(sub));
+        printErr(QStringLiteral("Unknown preset subcommand '%1'. Expected 'reset'.").arg(sub));
         return 1;
     }
 

@@ -104,6 +104,8 @@ SourceItem SourceItem::fromJson(const QJsonObject &obj) {
     item.type = stringToType(obj.value("type").toString());
     item.name = obj.value("name").toString(SceneModel::typeLabel(item.type));
     item.deviceId = obj.value("deviceId").toString();
+    if (item.deviceId == QLatin1String("auto_mv7"))  // id used before 0.1.0
+        item.deviceId = QStringLiteral("auto_mic");
     item.filePath = obj.value("filePath").toString();
     item.visible = obj.value("visible").toBool(true);
     item.locked = obj.value("locked").toBool(false);
@@ -137,7 +139,7 @@ SourceItem SourceItem::fromJson(const QJsonObject &obj) {
     if (obj.contains("filters") && obj.value("filters").isObject()) {
         item.filters = AudioFilterChain::fromJson(obj.value("filters").toObject());
     } else if (item.type == Type::MicrophoneAudio) {
-        item.filters = AudioFilterChain::shureMv7Preset();
+        item.filters = AudioFilterChain::voicePreset();
     } else {
         item.filters = AudioFilterChain::flatPreset();
     }
@@ -326,7 +328,7 @@ QVariantMap SceneModel::selectedSource() const {
 QVariantMap SceneModel::selectedFilters() const {
     const int idx = indexById(m_selectedAudioId);
     if (idx < 0)
-        return AudioFilterChain::shureMv7Preset().toVariantMap();
+        return AudioFilterChain::voicePreset().toVariantMap();
     const SourceItem &s = m_sources.at(idx);
     QVariantMap m = s.filters.toVariantMap();
     m.insert(QStringLiteral("sourceId"), s.id);
@@ -422,12 +424,12 @@ void SceneModel::resetToDefaults() {
     mic.id = makeUuid();
     mic.type = SourceItem::Type::MicrophoneAudio;
     mic.name = tr("Microphone");
-    mic.deviceId = QStringLiteral("auto_mv7");
+    mic.deviceId = QStringLiteral("auto_mic");
     mic.visible = true;
     mic.muted = false;
     mic.volume = 1.0;
     mic.filtersEnabled = true;
-    mic.filters = AudioFilterChain::shureMv7Preset();
+    mic.filters = AudioFilterChain::voicePreset();
     m_sources.append(mic);
 
     SourceItem webcam;
@@ -518,9 +520,9 @@ QString SceneModel::addSource(int typeInt, const QString &name, const QString &d
         break;
     case SourceItem::Type::MicrophoneAudio:
         if (item.deviceId.isEmpty())
-            item.deviceId = QStringLiteral("auto_mv7");
+            item.deviceId = QStringLiteral("auto_mic");
         item.filtersEnabled = true;
-        item.filters = AudioFilterChain::shureMv7Preset();
+        item.filters = AudioFilterChain::voicePreset();
         break;
     case SourceItem::Type::DesktopAudio:
         if (item.deviceId.isEmpty())
@@ -821,13 +823,13 @@ void SceneModel::setAudioFilterParam(const QString &id, const QString &key, cons
     save();
 }
 
-void SceneModel::resetAudioFiltersToMv7(const QString &id) {
+void SceneModel::resetAudioFiltersToVoicePreset(const QString &id) {
     const int idx = indexById(id.isEmpty() ? m_selectedAudioId : id);
     if (idx < 0)
         return;
     SourceItem &s = m_sources[idx];
     s.filtersEnabled = true;
-    s.filters = AudioFilterChain::shureMv7Preset();
+    s.filters = AudioFilterChain::voicePreset();
     emitRowChanged(idx, {FiltersEnabledRole, FilterCountRole});
     if (idx == m_selectedIndex)
         emit selectedSourceChanged();

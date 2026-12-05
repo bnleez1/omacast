@@ -27,7 +27,7 @@ float msCoeff(double ms, double sampleRate) {
 
 } // namespace
 
-AudioFilterChain AudioFilterChain::shureMv7Preset() {
+AudioFilterChain AudioFilterChain::voicePreset() {
     AudioFilterChain chain;
     chain.gateEnabled = true;
     chain.gateCloseDb = -40.0;
@@ -59,7 +59,7 @@ AudioFilterChain AudioFilterChain::shureMv7Preset() {
 }
 
 AudioFilterChain AudioFilterChain::flatPreset() {
-    AudioFilterChain chain = shureMv7Preset();
+    AudioFilterChain chain = voicePreset();
     chain.gateEnabled = false;
     chain.suppressEnabled = false;
     chain.eqEnabled = false;
@@ -103,7 +103,7 @@ QJsonObject AudioFilterChain::toJson() const {
 }
 
 AudioFilterChain AudioFilterChain::fromJson(const QJsonObject &obj) {
-    AudioFilterChain c = shureMv7Preset();
+    AudioFilterChain c = voicePreset();
     c.gateEnabled = obj.value("gateEnabled").toBool(c.gateEnabled);
     c.gateCloseDb = std::clamp(obj.value("gateCloseDb").toDouble(c.gateCloseDb), -96.0, 0.0);
     c.gateOpenDb = std::clamp(obj.value("gateOpenDb").toDouble(c.gateOpenDb), -96.0, 0.0);
@@ -230,7 +230,7 @@ float AudioDspProcessor::Biquad::processSample(float x, int ch) {
 }
 
 AudioDspProcessor::AudioDspProcessor(int channels)
-    : m_channels(std::clamp(channels, 1, 2)), m_chain(AudioFilterChain::shureMv7Preset()) {
+    : m_channels(std::clamp(channels, 1, 2)), m_chain(AudioFilterChain::voicePreset()) {
     reset();
 }
 

@@ -191,7 +191,7 @@ public:
     Q_INVOKABLE void selectAudioSource(const QString &id);
     Q_INVOKABLE void setAudioFiltersEnabled(const QString &id, bool enabled);
     Q_INVOKABLE void setAudioFilterParam(const QString &id, const QString &key, const QVariant &value);
-    Q_INVOKABLE void resetAudioFiltersToMv7(const QString &id);
+    Q_INVOKABLE void resetAudioFiltersToVoicePreset(const QString &id);
 
     void updateAudioMeters(const QString &id, double levelDb, double peakDb, bool gateOpen);
     int hitTestVisual(double canvasX, double canvasY) const;

@@ -1,0 +1,26 @@
+name: Build and test
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git cmake qt6-base qt6-declarative \
+            qt6-multimedia qt6-svg wayland libpulse speexdsp rnnoise ffmpeg
+      - uses: actions/checkout@v4
+      - name: Build
+        run: ./bin/build
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ./bin/test -V
