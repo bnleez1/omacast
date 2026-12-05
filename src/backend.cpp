@@ -1,0 +1,249 @@
+#include "backend.h"
+
+#include "portalfilepicker.h"
+
+#include <QFileInfo>
+#include <QMutexLocker>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QUrl>
+
+PreviewImageProvider::PreviewImageProvider(std::shared_ptr<PreviewFrameStore> store)
+    : QQuickImageProvider(QQmlImageProviderBase::Image), m_store(std::move(store)) {}
+
+QImage PreviewImageProvider::requestImage(const QString &, QSize *size, const QSize &requestedSize) {
+    QImage img;
+    if (m_store) {
+        QMutexLocker locker(&m_store->mutex);
+        img = m_store->frame;
+    }
+    if (img.isNull()) {
+        img = QImage(1920, 1080, QImage::Format_ARGB32);
+        img.fill(QColor(QStringLiteral("#0b0c10")));
+    }
+    if (requestedSize.isValid() && !requestedSize.isEmpty())
+        img = img.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    if (size)
+        *size = img.size();
+    return img;
+}
+
+Backend::Backend(const QString &configDir, std::unique_ptr<FilePicker> filePicker, QObject *parent)
+    : QObject(parent),
+      m_frameStore(std::make_shared<PreviewFrameStore>()),
+      m_scene(configDir),
+      m_mixer(&m_scene, &m_devices),
+      m_compositor(&m_scene, &m_devices, &m_wayland, &m_mixer),
+      m_filePicker(filePicker ? std::move(filePicker) : std::make_unique<PortalFilePicker>()) {
+    m_audioProxy.setSourceModel(&m_scene);
+
+    m_recorder.setSuppliers(
+        [this]() { return m_compositor.renderNow(); },
+        [this](int frameCount) { return m_mixer.mixFrames(frameCount); });
+
+    connect(&m_compositor, &Compositor::frameReady, this, [this](const QImage &frame) {
+        {
+            QMutexLocker locker(&m_frameStore->mutex);
+            m_frameStore->frame = frame;
+        }
+        ++m_frameRevision;
+        emit frameRevisionChanged();
+    });
+
+    connect(&m_wayland, &WaylandCaptureManager::monitorsChanged, this, &Backend::monitorsChanged);
+    connect(&m_wayland, &WaylandCaptureManager::windowsChanged, this, &Backend::windowsChanged);
+    connect(&m_wayland, &WaylandCaptureManager::regionPicked, this,
+            [this](int sourceIndex, const QString &monitorName, const QRect &region) {
+                if (!monitorName.isEmpty())
+                    m_scene.setSourceProperty(sourceIndex, QStringLiteral("deviceId"), monitorName);
+                m_scene.setRegionRect(sourceIndex, region.x(), region.y(), region.width(), region.height());
+            });
+    connect(&m_wayland, &WaylandCaptureManager::errorOccurred, this, &Backend::setNotice);
+    connect(&m_mixer, &AudioMixer::captureError, this, &Backend::setNotice);
+    connect(&m_compositor, &Compositor::captureError, this, &Backend::setNotice);
+
+    connect(&m_recorder, &Recorder::stateChanged, this, [this]() {
+        const bool activeRec = (m_recorder.state() == Recorder::Recording);
+        m_compositor.setRecording(activeRec);
+        m_mixer.setRecordingActive(activeRec);
+        emit statusChanged();
+    });
+    connect(&m_recorder, &Recorder::elapsedChanged, this, &Backend::statusChanged);
+    connect(&m_recorder, &Recorder::lastRecordingChanged, this, &Backend::lastRecordingChanged);
+    connect(&m_recorder, &Recorder::recordingSaved, this, [this](const QString &path) {
+        setNotice(tr("Saved recording: %1").arg(QFileInfo(path).fileName()));
+    });
+    connect(&m_recorder, &Recorder::recordingFailed, this, &Backend::setNotice);
+
+    connect(m_filePicker.get(), &FilePicker::imageSelected, this, [this](const QString &path) {
+        if (m_pendingPickIndex >= 0 && m_pendingPickIndex < m_scene.count()) {
+            m_scene.setSourceProperty(m_pendingPickIndex, QStringLiteral("filePath"), path);
+        } else {
+            m_scene.addSource(SceneModel::ImageOverlay, QString(), QString(), path, m_pendingDropX, m_pendingDropY);
+        }
+        m_pendingPickIndex = -1;
+    });
+    connect(m_filePicker.get(), &FilePicker::mediaSelected, this, [this](const QString &path) {
+        if (m_pendingPickIndex >= 0 && m_pendingPickIndex < m_scene.count()) {
+            m_scene.setSourceProperty(m_pendingPickIndex, QStringLiteral("filePath"), path);
+        } else {
+            m_scene.addSource(SceneModel::MediaClip, QString(), QString(), path, m_pendingDropX, m_pendingDropY);
+        }
+        m_pendingPickIndex = -1;
+    });
+    connect(m_filePicker.get(), &FilePicker::directorySelected, this, [this](const QString &path) {
+        m_scene.setOutputDir(path);
+    });
+    connect(m_filePicker.get(), &FilePicker::failed, this, &Backend::setNotice);
+
+    // Seed initial placeholder/frame immediately.
+    m_frameStore->frame = m_compositor.renderNow();
+}
+
+Backend::~Backend() {
+    stopLive();
+}
+
+QQuickImageProvider *Backend::createImageProvider() const {
+    return new PreviewImageProvider(m_frameStore);
+}
+
+void Backend::startLive() {
+    m_devices.start();
+    m_wayland.start();
+    m_mixer.start();
+    m_compositor.startLive();
+}
+
+void Backend::stopLive() {
+    m_compositor.stopLive();
+    m_mixer.stop();
+    m_wayland.stop();
+    m_devices.stop();
+}
+
+void Backend::setSyntheticLookMode(bool enabled) {
+    m_mixer.setSyntheticMetering(enabled);
+    m_compositor.setSyntheticPreview(enabled);
+}
+
+void Backend::setAccentColor(const QColor &accent) {
+    m_compositor.setAccentColor(accent);
+}
+
+QString Backend::statusText() const {
+    switch (m_recorder.state()) {
+    case Recorder::Recording:
+        return tr("REC %1").arg(m_recorder.formattedDuration());
+    case Recorder::Paused:
+        return tr("PAUSED %1").arg(m_recorder.formattedDuration());
+    case Recorder::Finalizing:
+        return tr("Saving MP4...");
+    case Recorder::Idle:
+        break;
+    }
+    return tr("Ready");
+}
+
+void Backend::setPreviewActive(bool active) {
+    m_compositor.setPreviewPaused(!active);
+}
+
+void Backend::toggleRecordPause() {
+    switch (m_recorder.state()) {
+    case Recorder::Idle:
+        clearNotice();
+        m_mixer.flushMixQueues();
+        m_recorder.start(m_scene.outputDir(), m_scene.canvasWidth(), m_scene.canvasHeight(), m_scene.fps(),
+                         m_scene.encoder());
+        break;
+    case Recorder::Recording:
+        m_recorder.pause();
+        break;
+    case Recorder::Paused:
+        m_mixer.flushMixQueues();
+        m_recorder.resume();
+        break;
+    case Recorder::Finalizing:
+        break;
+    }
+}
+
+void Backend::stopRecording() {
+    m_recorder.stop();
+}
+
+void Backend::pickImageForSource(int targetIndex, double dropX, double dropY) {
+    m_pendingPickIndex = targetIndex;
+    m_pendingDropX = dropX;
+    m_pendingDropY = dropY;
+    m_filePicker->openImage();
+}
+
+void Backend::pickMediaForSource(int targetIndex, double dropX, double dropY) {
+    m_pendingPickIndex = targetIndex;
+    m_pendingDropX = dropX;
+    m_pendingDropY = dropY;
+    m_filePicker->openMedia();
+}
+
+void Backend::addDroppedFile(const QString &fileUrlOrPath, double canvasX, double canvasY) {
+    const QUrl url(fileUrlOrPath);
+    const QString path = url.isLocalFile() ? url.toLocalFile() : fileUrlOrPath;
+    const QString ext = QFileInfo(path).suffix().toLower();
+    if (ext == QLatin1String("png") || ext == QLatin1String("jpg") || ext == QLatin1String("jpeg")
+        || ext == QLatin1String("webp") || ext == QLatin1String("svg") || ext == QLatin1String("bmp")) {
+        m_scene.addSource(SceneModel::ImageOverlay, QString(), QString(), path, canvasX, canvasY);
+    } else if (ext == QLatin1String("mp4") || ext == QLatin1String("webm") || ext == QLatin1String("mkv")
+               || ext == QLatin1String("mov") || ext == QLatin1String("mp3") || ext == QLatin1String("wav")) {
+        m_scene.addSource(SceneModel::MediaClip, QString(), QString(), path, canvasX, canvasY);
+    } else {
+        setNotice(tr("Unsupported dropped file type: .%1").arg(ext));
+    }
+}
+
+void Backend::pickRegionForSource(int index) {
+    m_wayland.pickRegion(index);
+}
+
+void Backend::chooseOutputDirectory() {
+    m_filePicker->chooseOutputDirectory(m_scene.outputDir());
+}
+
+void Backend::restartMedia(const QString &sourceId) {
+    m_compositor.restartMedia(sourceId);
+}
+
+void Backend::openLastRecording() {
+    const QString path = m_recorder.lastRecordingPath();
+    if (path.isEmpty())
+        return;
+    if (!QStandardPaths::findExecutable(QStringLiteral("omaview")).isEmpty())
+        QProcess::startDetached(QStringLiteral("omaview"), {QStringLiteral("open"), path});
+    else
+        QProcess::startDetached(QStringLiteral("xdg-open"), {path});
+}
+
+void Backend::trimLastRecording() {
+    const QString path = m_recorder.lastRecordingPath();
+    if (path.isEmpty())
+        return;
+    if (!QStandardPaths::findExecutable(QStringLiteral("omacut")).isEmpty())
+        QProcess::startDetached(QStringLiteral("omacut"), {path});
+    else
+        setNotice(tr("Omacut is not installed."));
+}
+
+void Backend::clearNotice() {
+    if (!m_noticeMessage.isEmpty()) {
+        m_noticeMessage.clear();
+        emit noticeChanged();
+    }
+}
+
+void Backend::setNotice(const QString &msg) {
+    if (msg != m_noticeMessage) {
+        m_noticeMessage = msg;
+        emit noticeChanged();
+    }
+}

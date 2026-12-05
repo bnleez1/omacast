@@ -1,0 +1,505 @@
+#include "recorder.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QEventLoopLocker>
+#include <QFile>
+#include <QFileInfo>
+#include <QPainter>
+#include <QStandardPaths>
+#include <algorithm>
+#include <cstring>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+
+bool writeAllFd(int fd, const char *data, size_t len, const std::atomic<bool> &abortFlag) {
+    size_t offset = 0;
+    while (offset < len) {
+        if (abortFlag.load(std::memory_order_relaxed))
+            return false;
+        const ssize_t n = ::write(fd, data + offset, len - offset);
+        if (n > 0) {
+            offset += static_cast<size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pfd{};
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            const int pr = ::poll(&pfd, 1, 100);
+            if (pr < 0 && errno != EINTR)
+                return false;
+            if (pr > 0 && (pfd.revents & (POLLERR | POLLNVAL)))
+                return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+void pumpPipeQueue(int fd, std::mutex &mtx, std::condition_variable &cv, std::deque<QByteArray> &queue,
+                   bool &stopFlag, const std::atomic<bool> &abortFlag) {
+    while (true) {
+        QByteArray chunk;
+        {
+            std::unique_lock<std::mutex> lock(mtx);
+            cv.wait(lock, [&]() { return abortFlag.load(std::memory_order_relaxed) || stopFlag || !queue.empty(); });
+            if (abortFlag.load(std::memory_order_relaxed) || (queue.empty() && stopFlag))
+                break;
+            chunk = std::move(queue.front());
+            queue.pop_front();
+        }
+        if (!chunk.isEmpty() && fd >= 0) {
+            if (!writeAllFd(fd, chunk.constData(), static_cast<size_t>(chunk.size()), abortFlag))
+                break;
+        }
+    }
+    if (fd >= 0)
+        ::close(fd);
+}
+
+} // namespace
+
+Recorder::Recorder(QObject *parent) : QObject(parent) {
+    m_tickTimer.setTimerType(Qt::PreciseTimer);
+    m_tickTimer.setInterval(8);
+    connect(&m_tickTimer, &QTimer::timeout, this, &Recorder::onTick);
+
+    m_clockDisplayTimer.setInterval(200);
+    connect(&m_clockDisplayTimer, &QTimer::timeout, this, &Recorder::elapsedChanged);
+}
+
+Recorder::~Recorder() {
+    stopWritersAndClosePipes(true);
+    joinWriters();
+    if (m_ffmpeg) {
+        m_ffmpeg->kill();
+        m_ffmpeg->waitForFinished(1500);
+        m_ffmpeg->deleteLater();
+        m_ffmpeg = nullptr;
+    }
+    if (m_remux) {
+        m_remux->kill();
+        m_remux->waitForFinished(1500);
+        m_remux->deleteLater();
+        m_remux = nullptr;
+    }
+    cleanupRuntime();
+}
+
+void Recorder::setSuppliers(FrameSupplier frameSupplier, AudioSupplier audioSupplier) {
+    m_frameSupplier = std::move(frameSupplier);
+    m_audioSupplier = std::move(audioSupplier);
+}
+
+qint64 Recorder::elapsedMs() const {
+    qint64 totalUs = m_accumulatedUs;
+    if (m_state == Recording && m_segmentTimer.isValid())
+        totalUs += m_segmentTimer.nsecsElapsed() / 1000LL;
+    return totalUs / 1000LL;
+}
+
+QString Recorder::formattedDuration() const {
+    const qint64 secs = elapsedMs() / 1000;
+    const qint64 h = secs / 3600;
+    const qint64 m = (secs % 3600) / 60;
+    const qint64 s = secs % 60;
+    return QStringLiteral("%1:%2:%3")
+        .arg(h, 2, 10, QLatin1Char('0'))
+        .arg(m, 2, 10, QLatin1Char('0'))
+        .arg(s, 2, 10, QLatin1Char('0'));
+}
+
+bool Recorder::start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref) {
+    if (m_state != Idle)
+        return false;
+
+    const QString ffmpegBin = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    if (ffmpegBin.isEmpty()) {
+        finishWithError(tr("FFmpeg was not found in PATH."));
+        return false;
+    }
+
+    m_outputDir = outputDir.isEmpty() ? (QDir::homePath() + QStringLiteral("/Videos")) : outputDir;
+    if (!QDir().mkpath(m_outputDir)) {
+        finishWithError(tr("Could not create output folder: %1").arg(m_outputDir));
+        return false;
+    }
+
+    m_width = std::clamp(width, 640, 3840) & ~1;
+    m_height = std::clamp(height, 360, 2160) & ~1;
+    m_fps = (fps <= 30) ? 30 : 60;
+    m_encoderPref = encoderPref;
+    m_retriedSoftware = false;
+    m_errorMessage.clear();
+    emit errorChanged();
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
+    m_finalPath = m_outputDir + QStringLiteral("/omacast-%1.mp4").arg(stamp);
+    m_partPath = m_outputDir + QStringLiteral("/.omacast-%1.part.mp4").arg(stamp);
+
+    const QString runtimeBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    m_fifoDir = std::make_unique<QTemporaryDir>(
+        (runtimeBase.isEmpty() ? QDir::tempPath() : runtimeBase) + QStringLiteral("/omacast-rec-XXXXXX"));
+    if (!m_fifoDir->isValid()) {
+        finishWithError(tr("Could not create temporary recording pipes."));
+        return false;
+    }
+    ::chmod(m_fifoDir->path().toUtf8().constData(), 0700);
+
+    m_videoPipePath = m_fifoDir->filePath(QStringLiteral("video.pipe"));
+    m_audioPipePath = m_fifoDir->filePath(QStringLiteral("audio.pipe"));
+    if (::mkfifo(m_videoPipePath.toUtf8().constData(), 0600) != 0
+        || ::mkfifo(m_audioPipePath.toUtf8().constData(), 0600) != 0) {
+        finishWithError(tr("Could not initialize recording named pipes."));
+        return false;
+    }
+
+    const bool wantVaapi = (m_encoderPref == QLatin1String("vaapi"))
+                        || (m_encoderPref == QLatin1String("auto") && QFileInfo::exists(QStringLiteral("/dev/dri/renderD128")));
+
+    if (!launchFfmpeg(wantVaapi))
+        return false;
+
+    m_accumulatedUs = 0;
+    m_framesSubmitted = 0;
+    m_segmentTimer.start();
+    m_state = Recording;
+    m_locker = std::make_unique<QEventLoopLocker>();
+    m_tickTimer.start();
+    m_clockDisplayTimer.start();
+
+    emit stateChanged();
+    emit elapsedChanged();
+    return true;
+}
+
+bool Recorder::launchFfmpeg(bool useVaapi) {
+    stopWritersAndClosePipes(true);
+    joinWriters();
+
+    const int vFd = ::open(m_videoPipePath.toUtf8().constData(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    const int aFd = ::open(m_audioPipePath.toUtf8().constData(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    if (vFd < 0 || aFd < 0) {
+        if (vFd >= 0)
+            ::close(vFd);
+        if (aFd >= 0)
+            ::close(aFd);
+        finishWithError(tr("Could not open recording named pipes."));
+        return false;
+    }
+
+    m_abortWriters.store(false, std::memory_order_relaxed);
+    m_videoStop = false;
+    m_audioStop = false;
+    m_videoQueue.clear();
+    m_audioQueue.clear();
+    m_videoFd = vFd;
+    m_audioFd = aFd;
+
+    m_videoThread = std::thread([this, vFd]() {
+        pumpPipeQueue(vFd, m_videoMutex, m_videoCv, m_videoQueue, m_videoStop, m_abortWriters);
+    });
+    m_audioThread = std::thread([this, aFd]() {
+        pumpPipeQueue(aFd, m_audioMutex, m_audioCv, m_audioQueue, m_audioStop, m_abortWriters);
+    });
+    // Ownership of vFd / aFd transfers to the writer threads, which close them cleanly on exit.
+    m_videoFd = -1;
+    m_audioFd = -1;
+
+    m_usingVaapi = useVaapi;
+    m_activeEncoderLabel = useVaapi ? QStringLiteral("VA-API H.264") : QStringLiteral("x264");
+
+    if (m_ffmpeg) {
+        m_ffmpeg->disconnect();
+        m_ffmpeg->deleteLater();
+        m_ffmpeg = nullptr;
+    }
+    m_ffmpegStderr.clear();
+    m_ffmpeg = new QProcess(this);
+    connect(m_ffmpeg, &QProcess::readyReadStandardError, this, [this]() {
+        if (m_ffmpeg)
+            m_ffmpegStderr.append(m_ffmpeg->readAllStandardError());
+    });
+    connect(m_ffmpeg, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart && m_state != Idle)
+            finishWithError(tr("Failed to start FFmpeg."));
+    });
+    connect(m_ffmpeg, &QProcess::finished, this, &Recorder::onCaptureProcessFinished);
+
+    QStringList args;
+    args << QStringLiteral("-y") << QStringLiteral("-hide_banner") << QStringLiteral("-loglevel") << QStringLiteral("error");
+    if (useVaapi) {
+        args << QStringLiteral("-init_hw_device") << QStringLiteral("vaapi=va:/dev/dri/renderD128")
+             << QStringLiteral("-filter_hw_device") << QStringLiteral("va");
+    }
+    args << QStringLiteral("-f") << QStringLiteral("rawvideo")
+         << QStringLiteral("-pix_fmt") << QStringLiteral("bgra")
+         << QStringLiteral("-s") << QStringLiteral("%1x%2").arg(m_width).arg(m_height)
+         << QStringLiteral("-r") << QString::number(m_fps)
+         << QStringLiteral("-i") << m_videoPipePath
+         << QStringLiteral("-f") << QStringLiteral("f32le")
+         << QStringLiteral("-ar") << QStringLiteral("48000")
+         << QStringLiteral("-ac") << QStringLiteral("2")
+         << QStringLiteral("-i") << m_audioPipePath;
+
+    if (useVaapi) {
+        args << QStringLiteral("-vf") << QStringLiteral("format=nv12,hwupload")
+             << QStringLiteral("-c:v") << QStringLiteral("h264_vaapi")
+             << QStringLiteral("-qp") << QStringLiteral("20");
+    } else {
+        args << QStringLiteral("-c:v") << QStringLiteral("libx264")
+             << QStringLiteral("-preset") << QStringLiteral("veryfast")
+             << QStringLiteral("-crf") << QStringLiteral("20")
+             << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+    }
+
+    args << QStringLiteral("-c:a") << QStringLiteral("aac")
+         << QStringLiteral("-b:a") << QStringLiteral("320k")
+         << QStringLiteral("-ar") << QStringLiteral("48000")
+         << QStringLiteral("-ac") << QStringLiteral("2")
+         << QStringLiteral("-movflags") << QStringLiteral("+frag_keyframe+empty_moov+default_base_moof")
+         << QStringLiteral("-f") << QStringLiteral("mp4")
+         << m_partPath;
+
+    m_ffmpeg->start(QStringLiteral("ffmpeg"), args);
+    return true;
+}
+
+void Recorder::pause() {
+    if (m_state != Recording)
+        return;
+    m_accumulatedUs += m_segmentTimer.nsecsElapsed() / 1000LL;
+    m_segmentTimer.invalidate();
+    m_tickTimer.stop();
+    m_state = Paused;
+    emit stateChanged();
+    emit elapsedChanged();
+}
+
+void Recorder::resume() {
+    if (m_state != Paused)
+        return;
+    m_segmentTimer.start();
+    m_state = Recording;
+    m_tickTimer.start();
+    emit stateChanged();
+}
+
+void Recorder::stop() {
+    if (m_state != Recording && m_state != Paused)
+        return;
+    if (m_state == Recording && m_segmentTimer.isValid())
+        m_accumulatedUs += m_segmentTimer.nsecsElapsed() / 1000LL;
+    m_segmentTimer.invalidate();
+    m_tickTimer.stop();
+    m_clockDisplayTimer.stop();
+
+    m_state = Finalizing;
+    emit stateChanged();
+    emit elapsedChanged();
+
+    // Signal writer threads to drain queued frames and close their fds without blocking the GUI thread.
+    stopWritersAndClosePipes(false);
+}
+
+void Recorder::pushFrameAndAudio(const QImage &frame, const std::vector<float> &audioStereo) {
+    if (m_state != Recording)
+        return;
+
+    QImage img = frame;
+    if (img.isNull()) {
+        img = QImage(m_width, m_height, QImage::Format_ARGB32);
+        img.fill(Qt::black);
+    } else {
+        if (img.size() != QSize(m_width, m_height))
+            img = img.scaled(m_width, m_height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        if (img.format() != QImage::Format_ARGB32)
+            img = img.convertToFormat(QImage::Format_ARGB32);
+    }
+
+    const int expectedBytes = m_width * m_height * 4;
+    QByteArray vBytes(expectedBytes, Qt::Uninitialized);
+    if (img.bytesPerLine() == m_width * 4) {
+        std::memcpy(vBytes.data(), img.constBits(), static_cast<size_t>(expectedBytes));
+    } else {
+        for (int y = 0; y < m_height; ++y)
+            std::memcpy(vBytes.data() + y * m_width * 4, img.constScanLine(y), static_cast<size_t>(m_width * 4));
+    }
+    enqueueVideoBytes(std::move(vBytes));
+
+    const int audioFramesPerVideo = 48000 / m_fps;
+    const size_t expectedSamples = static_cast<size_t>(audioFramesPerVideo) * 2;
+    QByteArray aBytes(static_cast<qsizetype>(expectedSamples * sizeof(float)), 0);
+    if (!audioStereo.empty()) {
+        const size_t copyCount = std::min(expectedSamples, audioStereo.size());
+        std::memcpy(aBytes.data(), audioStereo.data(), copyCount * sizeof(float));
+    }
+    enqueueAudioBytes(std::move(aBytes));
+    ++m_framesSubmitted;
+}
+
+void Recorder::onTick() {
+    if (m_state != Recording || !m_frameSupplier)
+        return;
+
+    const qint64 activeUs = m_accumulatedUs + (m_segmentTimer.isValid() ? m_segmentTimer.nsecsElapsed() / 1000LL : 0);
+    const qint64 expectedFrames = (activeUs * m_fps) / 1000000LL;
+    const int audioFramesPerVideo = 48000 / m_fps;
+
+    int catchUp = 0;
+    while (m_framesSubmitted <= expectedFrames && catchUp < 3) {
+        const QImage frame = m_frameSupplier();
+        const std::vector<float> audio = m_audioSupplier
+                                             ? m_audioSupplier(audioFramesPerVideo)
+                                             : std::vector<float>(static_cast<size_t>(audioFramesPerVideo) * 2, 0.0f);
+        pushFrameAndAudio(frame, audio);
+        ++catchUp;
+    }
+}
+
+void Recorder::enqueueVideoBytes(QByteArray bytes) {
+    {
+        std::lock_guard<std::mutex> lock(m_videoMutex);
+        if (m_videoQueue.size() >= 30)
+            m_videoQueue.pop_front();
+        m_videoQueue.push_back(std::move(bytes));
+    }
+    m_videoCv.notify_one();
+}
+
+void Recorder::enqueueAudioBytes(QByteArray bytes) {
+    {
+        std::lock_guard<std::mutex> lock(m_audioMutex);
+        if (m_audioQueue.size() >= 45)
+            m_audioQueue.pop_front();
+        m_audioQueue.push_back(std::move(bytes));
+    }
+    m_audioCv.notify_one();
+}
+
+void Recorder::stopWritersAndClosePipes(bool abortImmediately) {
+    if (abortImmediately)
+        m_abortWriters.store(true, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(m_videoMutex);
+        m_videoStop = true;
+    }
+    m_videoCv.notify_all();
+    {
+        std::lock_guard<std::mutex> lock(m_audioMutex);
+        m_audioStop = true;
+    }
+    m_audioCv.notify_all();
+}
+
+void Recorder::joinWriters() {
+    if (m_videoThread.joinable())
+        m_videoThread.join();
+    if (m_audioThread.joinable())
+        m_audioThread.join();
+    if (m_videoFd >= 0) {
+        ::close(m_videoFd);
+        m_videoFd = -1;
+    }
+    if (m_audioFd >= 0) {
+        ::close(m_audioFd);
+        m_audioFd = -1;
+    }
+}
+
+void Recorder::onCaptureProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (m_state == Idle)
+        return;
+
+    // Auto-fallback to software x264 if VA-API failed immediately while recording.
+    if (m_usingVaapi && m_encoderPref == QLatin1String("auto") && !m_retriedSoftware && m_state == Recording
+        && (exitCode != 0 || exitStatus != QProcess::NormalExit) && m_framesSubmitted < 15) {
+        m_retriedSoftware = true;
+        stopWritersAndClosePipes(true);
+        joinWriters();
+        QFile::remove(m_partPath);
+        if (launchFfmpeg(false)) {
+            emit stateChanged();
+            return;
+        }
+    }
+
+    stopWritersAndClosePipes(exitCode != 0);
+    joinWriters();
+
+    if (exitCode != 0 || exitStatus != QProcess::NormalExit || !QFileInfo::exists(m_partPath)) {
+        const QString err = m_ffmpegStderr.isEmpty() ? tr("FFmpeg encoding failed.") : QString::fromUtf8(m_ffmpegStderr).trimmed();
+        finishWithError(err);
+        return;
+    }
+
+    if (m_state != Finalizing) {
+        m_state = Finalizing;
+        emit stateChanged();
+    }
+    startRemux();
+}
+
+void Recorder::startRemux() {
+    if (m_remux) {
+        m_remux->deleteLater();
+        m_remux = nullptr;
+    }
+    m_remuxStderr.clear();
+    m_remux = new QProcess(this);
+    connect(m_remux, &QProcess::readyReadStandardError, this, [this]() {
+        if (m_remux)
+            m_remuxStderr.append(m_remux->readAllStandardError());
+    });
+    connect(m_remux, &QProcess::finished, this, &Recorder::onRemuxProcessFinished);
+    m_remux->start(QStringLiteral("ffmpeg"),
+                   {QStringLiteral("-y"), QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"),
+                    QStringLiteral("error"), QStringLiteral("-i"), m_partPath, QStringLiteral("-c"),
+                    QStringLiteral("copy"), QStringLiteral("-movflags"), QStringLiteral("+faststart"), m_finalPath});
+}
+
+void Recorder::onRemuxProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (exitCode == 0 && exitStatus == QProcess::NormalExit && QFileInfo::exists(m_finalPath)) {
+        QFile::remove(m_partPath);
+    } else if (QFileInfo::exists(m_partPath)) {
+        QFile::remove(m_finalPath);
+        QFile::rename(m_partPath, m_finalPath);
+    }
+
+    m_lastRecordingPath = m_finalPath;
+    m_state = Idle;
+    m_activeEncoderLabel.clear();
+    m_locker.reset();
+    cleanupRuntime();
+
+    emit lastRecordingChanged();
+    emit stateChanged();
+    emit recordingSaved(m_lastRecordingPath);
+}
+
+void Recorder::finishWithError(const QString &message) {
+    m_tickTimer.stop();
+    m_clockDisplayTimer.stop();
+    stopWritersAndClosePipes(true);
+    joinWriters();
+    m_state = Idle;
+    m_activeEncoderLabel.clear();
+    m_errorMessage = message;
+    m_locker.reset();
+    cleanupRuntime();
+
+    emit errorChanged();
+    emit stateChanged();
+    emit recordingFailed(message);
+}
+
+void Recorder::cleanupRuntime() {
+    m_fifoDir.reset();
+}

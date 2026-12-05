@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Omacast
+Name[da]=Omacast
+Comment=Native screen, webcam, and filtered mic recording studio
+Comment[da]=Indbygget skærm-, webcam- og mikrofonoptagelsesstudie
+Exec=omacast
+Icon=omacast
+Terminal=false
+Categories=AudioVideo;Recorder;Utility;
+StartupWMClass=omacast

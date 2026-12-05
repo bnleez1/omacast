@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="CanvasStage.qml">CanvasStage.qml</file>
+        <file alias="FiltersDrawer.qml">FiltersDrawer.qml</file>
+        <file alias="AddSourceDialog.qml">AddSourceDialog.qml</file>
+        <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
+        <file alias="omacast.svg">../share/omacast.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+    </qresource>
+</RCC>
