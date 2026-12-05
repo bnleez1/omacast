@@ -17,7 +17,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed base-devel git cmake qt6-base qt6-declarative \
             qt6-multimedia qt6-svg wayland libpulse speexdsp rnnoise ffmpeg
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build
         run: ./bin/build
       - name: Test
