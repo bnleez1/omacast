@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement at GitHub's **Report content** feature (the ⋯ menu on any issue, pull request or comment, or the profile page of the person involved; see [GitHub Docs](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam)). The maintainer, Benjamin L. Stewart (Aguascalientes, Mexico), can also be reached through [his GitHub profile](https://github.com/bnleez1). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement through GitHub's **Report content** feature (the ⋯ menu on any issue, pull request or comment, or the profile page of the person involved; see [GitHub Docs](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam)). The maintainer, Benjamin L. Stewart (Aguascalientes, Mexico), can also be reached through [his GitHub profile](https://github.com/bnleez1). All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
