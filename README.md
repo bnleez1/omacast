@@ -19,7 +19,18 @@ Omacast opens straight into a ready-to-record `1920×1080` @ `60 FPS` studio sce
    - **Compressor**: Threshold `-18.0 dB`, Ratio `4.0:1`, Attack `6 ms`, Release `60 ms`, Output Gain `+7.0 dB`
    - **Limiter**: Lookahead brickwall threshold `-6.0 dB`, Release `60 ms`
 
-Recordings write crash-safe fragmented MP4 via hardware Intel VA-API (`h264_vaapi`) with automatic software `libx264` fallback and `+faststart` remuxing into `~/Videos/omacast-YYYY-MM-DD_HH-MM-SS.mp4`, with **Pause/Resume** and instant **Open** (`omaview`) / **Trim** (`omacut`) actions.
+Recordings write crash-safe fragmented MP4 via hardware Intel VA-API (`h264_vaapi`) with automatic software `libx264` fallback, followed by **2-pass EBU R128 loudness normalization** defaulting to **`-14 LUFS`** (`-1.0 dBTP`, `LRA 11`, 48 kHz stereo `320 kbps` AAC; configurable to `-14`, `-16`, `-23 LUFS`, or `Off` in Studio Settings) and `+faststart` remuxing into `~/Videos/omacast-YYYY-MM-DD_HH-MM-SS.mp4`, with **Pause/Resume** and instant **Open** (`omaview`) / **Trim** (`omacut`) actions.
+
+## Recording & Audio Specs
+
+| Stage | Spec |
+| --- | --- |
+| **Canvas & Frame Rate** | `1920×1080` (`1280×720` optional) @ `60 FPS` (`30 FPS` optional) |
+| **Video Encoder** | Hardware Intel VA-API (`h264_vaapi`, `QP 20`) with automatic `libx264` (`veryfast`, `CRF 20`, `yuv420p`) fallback |
+| **Container Safety** | Crash-safe fragmented `.part.mp4` capture finalized with `-movflags +faststart` |
+| **Audio Capture & Codec** | `48 kHz` stereo float PipeWire/PulseAudio mixer → `48 kHz` stereo `320 kbps` AAC |
+| **Voice Compression** | `4.0:1` ratio, `-18.0 dB` threshold, `6 ms` attack, `60 ms` release, `+7.0 dB` output gain, `-6.0 dB` lookahead brickwall limiter |
+| **Loudness Normalization** | 2-pass EBU R128 (`loudnorm`) to **`-14 LUFS`** (`-1.0 dBTP` true peak, `LRA 11`, linear pass; configurable to `-14`, `-16`, `-23 LUFS`, or `Off`) |
 
 ## Addable Sources (`A` or `+ Add`)
 
@@ -53,10 +64,10 @@ cmake --install build --prefix ~/.local
 ## Headless CLI
 
 ```bash
-omacast status [--json]       # Show saved studio configuration and sources
+omacast status [--json]       # Show saved studio configuration, -14 LUFS loudness target, and sources
 omacast devices [--json]      # List microphones, desktop outputs, cameras, displays, and windows
-omacast check [--json]        # Verify FFmpeg, VA-API/x264/AAC encoders, Wayland capture, and output folder
-omacast preset reset [--json] # Restore the default 3-source studio (screen, webcam, filtered mic)
+omacast check [--json]        # Verify FFmpeg, VA-API/x264/AAC encoders, loudnorm filter, Wayland capture, and output folder
+omacast preset reset [--json] # Restore the default 3-source studio (screen, webcam, 4:1 filtered mic, -14 LUFS)
 omacast skill install         # Install the agent skill (skills/omacast/SKILL.md) under ~/.config/agents/skills/omacast/
 ```
 

@@ -43,6 +43,14 @@ SourceItem::Type stringToType(const QString &s) {
     return SourceItem::Type::ScreenCapture;
 }
 
+int normalizeTargetLufs(int lufs) {
+    if (lufs == 0)
+        return 0;
+    if (lufs > 0)
+        lufs = -lufs;
+    return std::clamp(lufs, -30, -5);
+}
+
 } // namespace
 
 bool SourceItem::hasVisual() const {
@@ -399,6 +407,15 @@ void SceneModel::setEncoder(const QString &encoder) {
     emit settingsChanged();
 }
 
+void SceneModel::setTargetLufs(int lufs) {
+    const int normalized = normalizeTargetLufs(lufs);
+    if (normalized == m_targetLufs)
+        return;
+    m_targetLufs = normalized;
+    save();
+    emit settingsChanged();
+}
+
 int SceneModel::indexById(const QString &id) const {
     for (int i = 0; i < m_sources.size(); ++i)
         if (m_sources.at(i).id == id)
@@ -464,9 +481,13 @@ void SceneModel::resetToDefaults() {
 
     m_selectedIndex = 0;
     m_selectedAudioId = mic.id;
+    const bool lufsChanged = (m_targetLufs != -14);
+    m_targetLufs = -14;
     endResetModel();
 
     save();
+    if (lufsChanged)
+        emit settingsChanged();
     emit countChanged();
     emit selectedIndexChanged();
     emit selectedSourceChanged();
@@ -897,6 +918,7 @@ bool SceneModel::load() {
     m_fps = root.value("fps").toInt(60) <= 30 ? 30 : 60;
     const QString enc = root.value("encoder").toString(QStringLiteral("auto"));
     m_encoder = (enc == QLatin1String("vaapi") || enc == QLatin1String("x264")) ? enc : QStringLiteral("auto");
+    m_targetLufs = normalizeTargetLufs(root.value("targetLufs").toInt(-14));
 
     m_selectedIndex = m_sources.isEmpty() ? -1 : 0;
     m_selectedAudioId.clear();
@@ -923,6 +945,7 @@ bool SceneModel::save() const {
         {"canvasHeight", m_canvasHeight},
         {"fps", m_fps},
         {"encoder", m_encoder},
+        {"targetLufs", m_targetLufs},
         {"sources", arr},
     };
     QSaveFile file(m_configPath);

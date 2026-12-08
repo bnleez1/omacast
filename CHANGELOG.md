@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- 2-pass EBU R128 loudness normalization (`loudnorm`) during MP4 finalization, defaulting to `-14 LUFS` (`-1.0 dBTP`, `LRA 11`, 48 kHz stereo `320 kbps` AAC) with `-14`, `-16`, `-23 LUFS`, and `Off` options in Studio Settings and an Audio Mixer loudness badge.
+- `targetLufs` persisted in `studio.json`, exposed in `omacast status [--json]`, and verified via `loudnorm` filter check in `omacast check [--json]`.
+
 ## [0.1.0] - 2026-12-05
 
 First public release.

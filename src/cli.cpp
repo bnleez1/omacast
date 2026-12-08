@@ -34,16 +34,24 @@ bool ffmpegHasEncoder(const QString &encoderName) {
     return p.readAllStandardOutput().contains(encoderName.toUtf8());
 }
 
+bool ffmpegHasFilter(const QString &filterName) {
+    QProcess p;
+    p.start(QStringLiteral("ffmpeg"), {QStringLiteral("-hide_banner"), QStringLiteral("-filters")});
+    if (!p.waitForFinished(2000))
+        return false;
+    return p.readAllStandardOutput().contains(filterName.toUtf8());
+}
+
 int printHelp() {
     printOut(QStringLiteral(
         "Omacast — Native Omarchy Studio Recorder\n\n"
         "Usage:\n"
         "  omacast                       Launch the Omacast Studio window\n"
         "  omacast open                  Launch the Omacast Studio window\n"
-        "  omacast status [--json]       Show current studio configuration and sources\n"
+        "  omacast status [--json]       Show current studio configuration, loudness target, and sources\n"
         "  omacast devices [--json]      List detected microphones, desktop monitors, cameras, displays, and windows\n"
-        "  omacast check [--json]        Verify FFmpeg, encoders, PipeWire, Wayland capture, and output directory\n"
-        "  omacast preset reset [--json] Reset studio.json to the default 3-source studio\n"
+        "  omacast check [--json]        Verify FFmpeg, encoders, loudnorm filter, PipeWire, Wayland capture, and output directory\n"
+        "  omacast preset reset [--json] Reset studio.json to the default 3-source studio (4:1 mic, -14 LUFS)\n"
         "  omacast skill install         Install the omacast agent skill under ~/.config/agents/skills/omacast/\n"
         "  omacast --help | --version    Show help or version"));
     return 0;
@@ -118,18 +126,22 @@ int Cli::run(const QStringList &args, const QString &configDir) {
             {"canvasHeight", scene.canvasHeight()},
             {"fps", scene.fps()},
             {"encoder", scene.encoder()},
+            {"targetLufs", scene.targetLufs()},
             {"sources", sourcesJson},
         };
         if (json) {
             printOut(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
         } else {
             printOut(QStringLiteral("Config: %1").arg(scene.configPath()));
-            printOut(QStringLiteral("Output: %1 (%2x%3 @ %4 FPS, encoder=%5)")
+            const QString lufsLabel = scene.targetLufs() < 0
+                                        ? QStringLiteral("%1 LUFS").arg(scene.targetLufs())
+                                        : QStringLiteral("off");
+            printOut(QStringLiteral("Output: %1 (%2x%3 @ %4 FPS, encoder=%5, loudness=%6)")
                          .arg(scene.outputDir())
                          .arg(scene.canvasWidth())
                          .arg(scene.canvasHeight())
                          .arg(scene.fps())
-                         .arg(scene.encoder()));
+                         .arg(scene.encoder(), lufsLabel));
             printOut(QStringLiteral("Sources (%1):").arg(scene.count()));
             for (const SourceItem &s : scene.sources()) {
                 printOut(QStringLiteral("  - %1 [%2] visible=%3 filters=%4")
@@ -181,6 +193,7 @@ int Cli::run(const QStringList &args, const QString &configDir) {
         const bool hasVaapi = hasFfmpeg && ffmpegHasEncoder(QStringLiteral("h264_vaapi"))
                            && QFileInfo::exists(QStringLiteral("/dev/dri/renderD128"));
         const bool hasAac = hasFfmpeg && ffmpegHasEncoder(QStringLiteral("aac"));
+        const bool hasLoudnorm = hasFfmpeg && ffmpegHasFilter(QStringLiteral("loudnorm"));
         const bool outputWritable = QDir().mkpath(scene.outputDir()) && QFileInfo(scene.outputDir()).isWritable();
 
         DeviceManager devices;
@@ -188,13 +201,14 @@ int Cli::run(const QStringList &args, const QString &configDir) {
         WaylandCaptureManager wayland;
         wayland.probeOnceSync();
 
-        const bool ok = hasFfmpeg && (hasX264 || hasVaapi) && hasAac && outputWritable;
+        const bool ok = hasFfmpeg && (hasX264 || hasVaapi) && hasAac && hasLoudnorm && outputWritable;
         const QJsonObject root{
             {"ok", ok},
             {"ffmpeg", hasFfmpeg},
             {"x264", hasX264},
             {"vaapi", hasVaapi},
             {"aac", hasAac},
+            {"loudnorm", hasLoudnorm},
             {"outputDir", scene.outputDir()},
             {"outputWritable", outputWritable},
             {"waylandNativeCapture", wayland.nativeWaylandAvailable()},
@@ -205,11 +219,12 @@ int Cli::run(const QStringList &args, const QString &configDir) {
         if (json) {
             printOut(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
         } else {
-            printOut(QStringLiteral("FFmpeg: %1 (vaapi=%2, x264=%3, aac=%4)")
+            printOut(QStringLiteral("FFmpeg: %1 (vaapi=%2, x264=%3, aac=%4, loudnorm=%5)")
                          .arg(hasFfmpeg ? QStringLiteral("ok") : QStringLiteral("MISSING"),
                               hasVaapi ? QStringLiteral("yes") : QStringLiteral("no"),
                               hasX264 ? QStringLiteral("yes") : QStringLiteral("no"),
-                              hasAac ? QStringLiteral("yes") : QStringLiteral("no")));
+                              hasAac ? QStringLiteral("yes") : QStringLiteral("no"),
+                              hasLoudnorm ? QStringLiteral("yes") : QStringLiteral("no")));
             printOut(QStringLiteral("Output directory (%1): %2")
                          .arg(scene.outputDir(), outputWritable ? QStringLiteral("writable") : QStringLiteral("NOT WRITABLE")));
             printOut(QStringLiteral("Wayland screencopy: %1")

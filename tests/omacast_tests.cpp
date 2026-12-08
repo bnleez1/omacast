@@ -278,9 +278,11 @@ private slots:
         QTemporaryDir dir;
         SceneModel scene(dir.path());
         QCOMPARE(scene.count(), 3);
+        QCOMPARE(scene.targetLufs(), -14);
         QCOMPARE(scene.sourceAt(0)->type, SourceItem::Type::MicrophoneAudio);
         QVERIFY(scene.sourceAt(0)->filtersEnabled);
         QCOMPARE(scene.sourceAt(0)->filters.enabledStageCount(), 5);
+        QCOMPARE(scene.sourceAt(0)->filters.compRatio, 4.0);
         QCOMPARE(scene.sourceAt(1)->type, SourceItem::Type::CameraCapture);
         QCOMPARE(scene.sourceAt(1)->x, 1440.0);
         QCOMPARE(scene.sourceAt(1)->y, 740.0);
@@ -296,15 +298,69 @@ private slots:
         scene.addSource(SceneModel::TextOverlay, QStringLiteral("Banner"));
         QCOMPARE(scene.count(), 9);
 
-        // Reorder and mutate geometry & filters, then reload from disk.
+        // Reorder and mutate geometry, filters, & loudness target, then reload from disk.
         QVERIFY(scene.moveSourceDown(0));
         scene.setSourceGeometry(0, 120.0, 240.0, 500.0, 200.0);
         scene.setAudioFilterParam(scene.sourceAt(scene.count() - 3)->id, QStringLiteral("eqLowDb"), 4.5);
+        scene.setTargetLufs(14);
+        QCOMPARE(scene.targetLufs(), -14);
+        scene.setTargetLufs(-16);
 
         SceneModel reloaded(dir.path());
         QCOMPARE(reloaded.count(), 9);
+        QCOMPARE(reloaded.targetLufs(), -16);
         QCOMPARE(reloaded.sourceAt(0)->x, 120.0);
         QCOMPARE(reloaded.sourceAt(0)->y, 240.0);
+
+        reloaded.resetToDefaults();
+        QCOMPARE(reloaded.targetLufs(), -14);
+        QCOMPARE(reloaded.sourceAt(0)->filters.compRatio, 4.0);
+    }
+
+    void loudnormFilterParserHandlesSpeechAndSilence() {
+        const QByteArray speechStderr = R"(
+[Parsed_loudnorm_0 @ 0x555555555555]
+{
+    "input_i" : "-24.50",
+    "input_tp" : "-12.10",
+    "input_lra" : "4.20",
+    "input_thresh" : "-35.00",
+    "output_i" : "-14.00",
+    "output_tp" : "-1.60",
+    "output_lra" : "4.20",
+    "output_thresh" : "-24.50",
+    "normalization_type" : "linear",
+    "target_offset" : "0.00"
+}
+)";
+        QCOMPARE(Recorder::buildLoudnormFilter(speechStderr, -14),
+                 QStringLiteral("loudnorm=I=-14:TP=-1.0:LRA=11:measured_I=-24.50:measured_TP=-12.10:measured_LRA=4.20:measured_thresh=-35.00:offset=0.00:linear=true"));
+        QCOMPARE(Recorder::buildLoudnormFilter(speechStderr, 14),
+                 QStringLiteral("loudnorm=I=-14:TP=-1.0:LRA=11:measured_I=-24.50:measured_TP=-12.10:measured_LRA=4.20:measured_thresh=-35.00:offset=0.00:linear=true"));
+        QVERIFY(Recorder::buildLoudnormFilter(speechStderr, 0).isEmpty());
+
+        const QByteArray silenceStderr = R"(
+{
+    "input_i" : "-inf",
+    "input_tp" : "-inf",
+    "input_lra" : "0.00",
+    "input_thresh" : "-70.00",
+    "target_offset" : "inf"
+}
+)";
+        QVERIFY(Recorder::buildLoudnormFilter(silenceStderr, -14).isEmpty());
+
+        const QByteArray subGateStderr = R"(
+{
+    "input_i" : "-72.00",
+    "input_tp" : "-60.00",
+    "input_lra" : "0.00",
+    "input_thresh" : "-82.00",
+    "target_offset" : "0.00"
+}
+)";
+        QVERIFY(Recorder::buildLoudnormFilter(subGateStderr, -14).isEmpty());
+        QVERIFY(Recorder::buildLoudnormFilter("not json", -14).isEmpty());
     }
 
     void recorderRecordsPausesResumesAndVerifiesWithFfprobe() {
@@ -320,11 +376,12 @@ private slots:
 
         QVERIFY(rec.start(dir.path(), 640, 360, 30, QStringLiteral("x264")));
         QCOMPARE(rec.state(), Recorder::Recording);
+        QCOMPARE(rec.targetLufs(), -14);
 
-        const auto tone = makeStereoSine(440.0, 0.2, 48000 / 30);
-        for (int i = 0; i < 15; ++i) {
+        const auto tone = makeStereoSine(440.0, 0.05, 48000 / 30);
+        for (int i = 0; i < 22; ++i) {
             QImage frame(640, 360, QImage::Format_ARGB32);
-            frame.fill(QColor(20 + i * 5, 40, 90));
+            frame.fill(QColor(20 + i * 3, 40, 90));
             QPainter p(&frame);
             p.setPen(Qt::white);
             p.drawText(30, 40, QStringLiteral("Frame %1").arg(i));
@@ -336,9 +393,9 @@ private slots:
         rec.resume();
         QCOMPARE(rec.state(), Recorder::Recording);
 
-        for (int i = 15; i < 30; ++i) {
+        for (int i = 22; i < 45; ++i) {
             QImage frame(640, 360, QImage::Format_ARGB32);
-            frame.fill(QColor(90, 40 + i * 3, 20));
+            frame.fill(QColor(90, 40 + i * 2, 20));
             rec.pushFrameAndAudio(frame, tone);
         }
 
@@ -376,6 +433,54 @@ private slots:
         }
         QVERIFY(hasVideo);
         QVERIFY(hasAudio);
+
+        auto measureIntegratedLufs = [](const QString &path, bool *okOut) -> double {
+            *okOut = false;
+            QProcess p;
+            p.start(QStringLiteral("ffmpeg"),
+                    {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("info"),
+                     QStringLiteral("-nostats"), QStringLiteral("-i"), path, QStringLiteral("-vn"),
+                     QStringLiteral("-af"), QStringLiteral("loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json"),
+                     QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")});
+            if (!p.waitForFinished(10000) || p.exitCode() != 0)
+                return 0.0;
+            const QByteArray err = p.readAllStandardError();
+            const qsizetype keyPos = err.lastIndexOf("\"input_i\"");
+            const qsizetype openPos = err.lastIndexOf('{', keyPos);
+            const qsizetype closePos = err.indexOf('}', keyPos);
+            if (keyPos < 0 || openPos < 0 || closePos <= openPos)
+                return 0.0;
+            const QJsonObject obj = QJsonDocument::fromJson(err.mid(openPos, closePos - openPos + 1)).object();
+            bool parsed = false;
+            const double val = obj.value("input_i").toString().toDouble(&parsed);
+            *okOut = parsed && std::isfinite(val);
+            return val;
+        };
+
+        bool lufsOk = false;
+        const double normalizedLufs = measureIntegratedLufs(mp4Path, &lufsOk);
+        QVERIFY(lufsOk);
+        QVERIFY2(std::abs(normalizedLufs - (-14.0)) <= 0.5,
+                 qPrintable(QStringLiteral("Expected -14.0 LUFS +/- 0.5, got %1").arg(normalizedLufs)));
+
+        // Verify targetLufs=0 leaves raw mix un-normalized.
+        QTest::qWait(1100);
+        QVERIFY(rec.start(dir.path(), 640, 360, 30, QStringLiteral("x264"), 0));
+        QCOMPARE(rec.targetLufs(), 0);
+        for (int i = 0; i < 45; ++i) {
+            QImage frame(640, 360, QImage::Format_ARGB32);
+            frame.fill(QColor(30, 30, 30));
+            rec.pushFrameAndAudio(frame, tone);
+        }
+        rec.stop();
+        QTRY_COMPARE_WITH_TIMEOUT(rec.state(), Recorder::Idle, 15000);
+        QVERIFY2(failedSpy.isEmpty(), qPrintable(rec.errorMessage()));
+        QCOMPARE(savedSpy.count(), 2);
+
+        bool rawOk = false;
+        const double rawLufs = measureIntegratedLufs(rec.lastRecordingPath(), &rawOk);
+        QVERIFY(rawOk);
+        QVERIFY2(rawLufs < -20.0, qPrintable(QStringLiteral("Expected raw un-normalized audio < -20 LUFS, got %1").arg(rawLufs)));
     }
 
     void cliReportsStatusAndResetsPreset() {
@@ -591,6 +696,21 @@ private slots:
         QVERIFY(recordButton);
         QCOMPARE(recordButton->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
+
+        auto *loudnessBadge = item(window->contentItem(), "loudnessBadge");
+        QVERIFY(loudnessBadge);
+        QCOMPARE(loudnessBadge->property("text").toString(), QStringLiteral("-14 LUFS"));
+
+        // Ctrl+, opens Studio Settings (showing Audio Loudness), Escape closes it.
+        auto *settingsDlg = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settingsDlg);
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settingsDlg->property("opened").toBool());
+        auto *loudnessCombo = settingsDlg->findChild<QObject *>("loudnessCombo");
+        QVERIFY(loudnessCombo);
+        QCOMPARE(loudnessCombo->property("currentIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settingsDlg->property("visible").toBool());
 
         // F opens the 5-stage Audio Filters drawer, Escape closes it.
         QTest::keyClick(window, Qt::Key_F);

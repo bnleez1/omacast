@@ -85,6 +85,7 @@ class SceneModel : public QAbstractListModel {
     Q_PROPERTY(int canvasHeight READ canvasHeight NOTIFY settingsChanged)
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY settingsChanged)
     Q_PROPERTY(QString encoder READ encoder WRITE setEncoder NOTIFY settingsChanged)
+    Q_PROPERTY(int targetLufs READ targetLufs WRITE setTargetLufs NOTIFY settingsChanged)
 
 public:
     enum SourceType {
@@ -155,14 +156,16 @@ public:
 
     QString configPath() const { return m_configPath; }
     QString outputDir() const { return m_outputDir; }
-    void setOutputDir(const QString &dir);
+    Q_INVOKABLE void setOutputDir(const QString &dir);
     int canvasWidth() const { return m_canvasWidth; }
     int canvasHeight() const { return m_canvasHeight; }
     Q_INVOKABLE void setResolution(int width, int height);
     int fps() const { return m_fps; }
-    void setFps(int fps);
+    Q_INVOKABLE void setFps(int fps);
     QString encoder() const { return m_encoder; }
-    void setEncoder(const QString &encoder);
+    Q_INVOKABLE void setEncoder(const QString &encoder);
+    int targetLufs() const { return m_targetLufs; }
+    Q_INVOKABLE void setTargetLufs(int lufs);
 
     const QVector<SourceItem> &sources() const { return m_sources; }
     int indexById(const QString &id) const;
@@ -229,6 +232,7 @@ private:
     int m_canvasHeight = 1080;
     int m_fps = 60;
     QString m_encoder = QStringLiteral("auto");
+    int m_targetLufs = -14;
 };
 
 class AudioSourcesProxyModel : public QSortFilterProxyModel {

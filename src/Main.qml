@@ -860,6 +860,17 @@ ApplicationWindow {
                                             Layout.fillWidth: true
                                         }
 
+                                        CompactButton {
+                                            objectName: "loudnessBadge"
+                                            text: {
+                                                void translator.language
+                                                return backend.scene.targetLufs < 0
+                                                    ? qsTr("%1 LUFS").arg(backend.scene.targetLufs)
+                                                    : qsTr("LUFS Off")
+                                            }
+                                            onClicked: settingsDialog.open()
+                                        }
+
                                         Button {
                                             objectName: "filtersButton"
                                             text: qsTr("Filters (F)")

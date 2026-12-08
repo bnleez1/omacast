@@ -53,7 +53,10 @@ public:
 
     void setSuppliers(FrameSupplier frameSupplier, AudioSupplier audioSupplier);
 
-    Q_INVOKABLE bool start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref);
+    Q_INVOKABLE bool start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref,
+                           int targetLufs = -14);
+    int targetLufs() const { return m_targetLufs; }
+    static QString buildLoudnormFilter(const QByteArray &ffmpegStderr, int targetLufs);
     Q_INVOKABLE void pause();
     Q_INVOKABLE void resume();
     Q_INVOKABLE void stop();
@@ -72,6 +75,7 @@ signals:
 private slots:
     void onTick();
     void onCaptureProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    void onMeasureProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void onRemuxProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 private:
@@ -80,7 +84,8 @@ private:
     void enqueueAudioBytes(QByteArray bytes);
     void stopWritersAndClosePipes(bool abortImmediately);
     void joinWriters();
-    void startRemux();
+    void startLoudnessMeasure();
+    void startRemux(const QString &loudnormFilter = {});
     void finishWithError(const QString &message);
     void cleanupRuntime();
 
@@ -96,8 +101,10 @@ private:
     int m_width = 1920;
     int m_height = 1080;
     int m_fps = 60;
+    int m_targetLufs = -14;
     bool m_usingVaapi = false;
     bool m_retriedSoftware = false;
+    QString m_activeLoudnormFilter;
 
     FrameSupplier m_frameSupplier;
     AudioSupplier m_audioSupplier;
@@ -128,8 +135,10 @@ private:
     std::thread m_audioThread;
 
     QProcess *m_ffmpeg = nullptr;
+    QProcess *m_measure = nullptr;
     QProcess *m_remux = nullptr;
     QByteArray m_ffmpegStderr;
+    QByteArray m_measureStderr;
     QByteArray m_remuxStderr;
     std::unique_ptr<QEventLoopLocker> m_locker;
 };

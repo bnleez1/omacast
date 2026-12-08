@@ -5,9 +5,12 @@
 #include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPainter>
 #include <QStandardPaths>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <errno.h>
 #include <fcntl.h>
@@ -64,6 +67,14 @@ void pumpPipeQueue(int fd, std::mutex &mtx, std::condition_variable &cv, std::de
         ::close(fd);
 }
 
+int normalizeTargetLufs(int lufs) {
+    if (lufs == 0)
+        return 0;
+    if (lufs > 0)
+        lufs = -lufs;
+    return std::clamp(lufs, -30, -5);
+}
+
 } // namespace
 
 Recorder::Recorder(QObject *parent) : QObject(parent) {
@@ -83,6 +94,12 @@ Recorder::~Recorder() {
         m_ffmpeg->waitForFinished(1500);
         m_ffmpeg->deleteLater();
         m_ffmpeg = nullptr;
+    }
+    if (m_measure) {
+        m_measure->kill();
+        m_measure->waitForFinished(1500);
+        m_measure->deleteLater();
+        m_measure = nullptr;
     }
     if (m_remux) {
         m_remux->kill();
@@ -116,7 +133,8 @@ QString Recorder::formattedDuration() const {
         .arg(s, 2, 10, QLatin1Char('0'));
 }
 
-bool Recorder::start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref) {
+bool Recorder::start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref,
+                     int targetLufs) {
     if (m_state != Idle)
         return false;
 
@@ -136,6 +154,8 @@ bool Recorder::start(const QString &outputDir, int width, int height, int fps, c
     m_height = std::clamp(height, 360, 2160) & ~1;
     m_fps = (fps <= 30) ? 30 : 60;
     m_encoderPref = encoderPref;
+    m_targetLufs = normalizeTargetLufs(targetLufs);
+    m_activeLoudnormFilter.clear();
     m_retriedSoftware = false;
     m_errorMessage.clear();
     emit errorChanged();
@@ -444,35 +464,162 @@ void Recorder::onCaptureProcessFinished(int exitCode, QProcess::ExitStatus exitS
         m_state = Finalizing;
         emit stateChanged();
     }
-    startRemux();
+    if (m_targetLufs < 0)
+        startLoudnessMeasure();
+    else
+        startRemux();
 }
 
-void Recorder::startRemux() {
+QString Recorder::buildLoudnormFilter(const QByteArray &ffmpegStderr, int targetLufs) {
+    const int normalizedLufs = normalizeTargetLufs(targetLufs);
+    if (normalizedLufs >= 0)
+        return {};
+
+    const qsizetype keyPos = ffmpegStderr.lastIndexOf("\"input_i\"");
+    if (keyPos < 0)
+        return {};
+    const qsizetype openPos = ffmpegStderr.lastIndexOf('{', keyPos);
+    const qsizetype closePos = ffmpegStderr.indexOf('}', keyPos);
+    if (openPos < 0 || closePos <= openPos)
+        return {};
+
+    const QJsonDocument doc = QJsonDocument::fromJson(ffmpegStderr.mid(openPos, closePos - openPos + 1));
+    if (!doc.isObject())
+        return {};
+    const QJsonObject obj = doc.object();
+
+    auto parseFinite = [&](const char *key, double *out) -> bool {
+        const QJsonValue v = obj.value(QLatin1String(key));
+        if (v.isDouble()) {
+            *out = v.toDouble();
+            return std::isfinite(*out);
+        }
+        if (!v.isString())
+            return false;
+        bool ok = false;
+        const double d = v.toString().trimmed().toDouble(&ok);
+        if (!ok || !std::isfinite(d))
+            return false;
+        *out = d;
+        return true;
+    };
+
+    double inputI = 0.0;
+    double inputTp = 0.0;
+    double inputLra = 0.0;
+    double inputThresh = 0.0;
+    double targetOffset = 0.0;
+    if (!parseFinite("input_i", &inputI) || !parseFinite("input_tp", &inputTp)
+        || !parseFinite("input_lra", &inputLra) || !parseFinite("input_thresh", &inputThresh)
+        || !parseFinite("target_offset", &targetOffset)) {
+        return {};
+    }
+    // Digital silence or sub-400 ms recordings fall below EBU R128 gating; skip normalization safely.
+    if (inputI <= -70.0)
+        return {};
+
+    return QStringLiteral(
+               "loudnorm=I=%1:TP=-1.0:LRA=11:measured_I=%2:measured_TP=%3:measured_LRA=%4:measured_thresh=%5:offset=%6:linear=true")
+        .arg(normalizedLufs)
+        .arg(QString::number(inputI, 'f', 2), QString::number(inputTp, 'f', 2), QString::number(inputLra, 'f', 2),
+             QString::number(inputThresh, 'f', 2), QString::number(targetOffset, 'f', 2));
+}
+
+void Recorder::startLoudnessMeasure() {
+    if (m_measure) {
+        m_measure->disconnect();
+        m_measure->deleteLater();
+        m_measure = nullptr;
+    }
+    m_measureStderr.clear();
+    m_measure = new QProcess(this);
+    connect(m_measure, &QProcess::readyReadStandardError, this, [this]() {
+        if (m_measure)
+            m_measureStderr.append(m_measure->readAllStandardError());
+    });
+    connect(m_measure, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart && m_state == Finalizing) {
+            if (m_measure)
+                m_measure->disconnect();
+            startRemux();
+        }
+    });
+    connect(m_measure, &QProcess::finished, this, &Recorder::onMeasureProcessFinished);
+    m_measure->start(QStringLiteral("ffmpeg"),
+                     {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("info"),
+                      QStringLiteral("-nostats"), QStringLiteral("-i"), m_partPath, QStringLiteral("-vn"),
+                      QStringLiteral("-af"),
+                      QStringLiteral("loudnorm=I=%1:TP=-1.0:LRA=11:print_format=json").arg(m_targetLufs),
+                      QStringLiteral("-f"), QStringLiteral("null"), QStringLiteral("-")});
+}
+
+void Recorder::onMeasureProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    if (m_state == Idle)
+        return;
+    if (m_measure)
+        m_measureStderr.append(m_measure->readAllStandardError());
+    QString filter;
+    if (exitCode == 0 && exitStatus == QProcess::NormalExit)
+        filter = buildLoudnormFilter(m_measureStderr, m_targetLufs);
+    startRemux(filter);
+}
+
+void Recorder::startRemux(const QString &loudnormFilter) {
     if (m_remux) {
+        m_remux->disconnect();
         m_remux->deleteLater();
         m_remux = nullptr;
     }
+    m_activeLoudnormFilter = loudnormFilter;
     m_remuxStderr.clear();
     m_remux = new QProcess(this);
     connect(m_remux, &QProcess::readyReadStandardError, this, [this]() {
         if (m_remux)
             m_remuxStderr.append(m_remux->readAllStandardError());
     });
+    connect(m_remux, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart && m_state == Finalizing) {
+            if (m_remux)
+                m_remux->disconnect();
+            onRemuxProcessFinished(-1, QProcess::CrashExit);
+        }
+    });
     connect(m_remux, &QProcess::finished, this, &Recorder::onRemuxProcessFinished);
-    m_remux->start(QStringLiteral("ffmpeg"),
-                   {QStringLiteral("-y"), QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"),
-                    QStringLiteral("error"), QStringLiteral("-i"), m_partPath, QStringLiteral("-c"),
-                    QStringLiteral("copy"), QStringLiteral("-movflags"), QStringLiteral("+faststart"), m_finalPath});
+
+    QStringList args{QStringLiteral("-y"), QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"),
+                     QStringLiteral("error"), QStringLiteral("-i"), m_partPath};
+    if (!loudnormFilter.isEmpty()) {
+        // loudnorm upsamples internally to 192 kHz, so force 48 kHz stereo for AAC encoding.
+        args << QStringLiteral("-c:v") << QStringLiteral("copy")
+             << QStringLiteral("-af") << loudnormFilter
+             << QStringLiteral("-c:a") << QStringLiteral("aac")
+             << QStringLiteral("-b:a") << QStringLiteral("320k")
+             << QStringLiteral("-ar") << QStringLiteral("48000")
+             << QStringLiteral("-ac") << QStringLiteral("2");
+    } else {
+        args << QStringLiteral("-c") << QStringLiteral("copy");
+    }
+    args << QStringLiteral("-movflags") << QStringLiteral("+faststart") << m_finalPath;
+    m_remux->start(QStringLiteral("ffmpeg"), args);
 }
 
 void Recorder::onRemuxProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
-    if (exitCode == 0 && exitStatus == QProcess::NormalExit && QFileInfo::exists(m_finalPath)) {
+    if (m_state == Idle)
+        return;
+    const bool ok = (exitCode == 0 && exitStatus == QProcess::NormalExit && QFileInfo::exists(m_finalPath));
+    if (!ok && !m_activeLoudnormFilter.isEmpty() && QFileInfo::exists(m_partPath)) {
+        QFile::remove(m_finalPath);
+        startRemux(QString());
+        return;
+    }
+    if (ok) {
         QFile::remove(m_partPath);
     } else if (QFileInfo::exists(m_partPath)) {
         QFile::remove(m_finalPath);
         QFile::rename(m_partPath, m_finalPath);
     }
 
+    m_activeLoudnormFilter.clear();
     m_lastRecordingPath = m_finalPath;
     m_state = Idle;
     m_activeEncoderLabel.clear();

@@ -138,7 +138,9 @@ QString Backend::statusText() const {
     case Recorder::Paused:
         return tr("PAUSED %1").arg(m_recorder.formattedDuration());
     case Recorder::Finalizing:
-        return tr("Saving MP4...");
+        return m_scene.targetLufs() < 0
+            ? tr("Saving MP4 (%1 LUFS)...").arg(m_scene.targetLufs())
+            : tr("Saving MP4...");
     case Recorder::Idle:
         break;
     }
@@ -155,7 +157,7 @@ void Backend::toggleRecordPause() {
         clearNotice();
         m_mixer.flushMixQueues();
         m_recorder.start(m_scene.outputDir(), m_scene.canvasWidth(), m_scene.canvasHeight(), m_scene.fps(),
-                         m_scene.encoder());
+                         m_scene.encoder(), m_scene.targetLufs());
         break;
     case Recorder::Recording:
         m_recorder.pause();

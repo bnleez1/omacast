@@ -134,6 +134,34 @@ Dialog {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 12
+
+                Label {
+                    Layout.preferredWidth: 120
+                    text: qsTr("Audio Loudness")
+                }
+
+                ComboBox {
+                    objectName: "loudnessCombo"
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    model: [
+                        { label: qsTr("-14 LUFS (Streaming / YouTube)"), lufs: -14 },
+                        { label: qsTr("-16 LUFS (Podcast / Lecture)"), lufs: -16 },
+                        { label: qsTr("-23 LUFS (Broadcast EBU R128)"), lufs: -23 },
+                        { label: qsTr("Off (Raw Mix)"), lufs: 0 }
+                    ]
+                    textRole: "label"
+                    valueRole: "lufs"
+                    currentIndex: backend.scene.targetLufs === 0 ? 3
+                                : (backend.scene.targetLufs === -16 ? 1
+                                : (backend.scene.targetLufs === -23 ? 2 : 0))
+                    onActivated: backend.scene.setTargetLufs(Number(currentValue))
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
                 spacing: 8
                 Item { Layout.fillWidth: true }
 
