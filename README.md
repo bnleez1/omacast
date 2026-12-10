@@ -83,6 +83,9 @@ omacast skill install         # Install the agent skill (skills/omacast/SKILL.md
 | `V` | Show or hide selected source |
 | `L` | Lock or unlock selected visual layer |
 | `Delete` | Remove selected source |
+| Drag handle | Resize, keeping the source's shape |
+| `Shift` + drag handle | Resize freely |
+| `Alt` + drag handle | Crop the source (like OBS Studio) |
 | `Ctrl+,` | Open Studio Settings |
 | `?` / `F1` | Show or hide keyboard shortcuts |
 | `Escape` | Close active drawer or popup |

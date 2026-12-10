@@ -180,6 +180,9 @@ public:
     Q_INVOKABLE bool moveSourceDown(int index);
     Q_INVOKABLE void setSourceProperty(int index, const QString &key, const QVariant &value);
     Q_INVOKABLE void setSourceGeometry(int index, double x, double y, double width, double height);
+    // Sets position, size and crop together (Alt + drag cropping), saving once.
+    Q_INVOKABLE void setSourceCropGeometry(int index, double x, double y, double width, double height, int cropLeft,
+                                           int cropTop, int cropRight, int cropBottom);
     Q_INVOKABLE void fitSourceToCanvas(int index);
     Q_INVOKABLE void placeCornerPip(int index, const QString &corner);
     Q_INVOKABLE void toggleVisible(int index);

@@ -37,6 +37,8 @@ public:
     void restartMedia(const QString &sourceId);
 
     QImage renderNow();
+    // Pixel size of the source's latest frame (before crop); empty when none has arrived yet.
+    QSize sourceFrameSize(const QString &sourceId);
     QImage latestFrame() const { return m_latestFrame; }
 
     static void drawTextOverlay(QPainter &painter, const QRectF &dest, const SourceItem &src, const QColor &accent);

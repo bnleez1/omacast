@@ -1,6 +1,7 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -27,6 +28,7 @@
 #include "scenemodel.h"
 #include "theme.h"
 #include "translator.h"
+#include "waylandcapture.h"
 
 namespace {
 
@@ -264,6 +266,80 @@ private slots:
         const QByteArray text = skill.readAll();
         QVERIFY(text.startsWith("---\nname: omacast\n"));
         QVERIFY(text.contains("omacast check --json"));
+    }
+
+    void canvasResizeKeepsAspectAndAltCrops() {
+        QJSEngine js;
+        QJSValue mod = js.importModule(":/canvasedit.mjs");
+        QVERIFY2(!mod.isError(), qPrintable(mod.toString()));
+        QJSValue drag = mod.property("drag");
+        const auto run = [&](const QString &state, int mode, double dx, double dy, const QString &opts) {
+            QJSValue r = drag.call({js.evaluate("(" + state + ")"), mode, dx, dy, js.evaluate("(" + opts + ")")});
+            if (r.isError())
+                qWarning() << r.toString();
+            return r;
+        };
+        const auto near = [](const QJSValue &r, const char *key, double want) {
+            return std::abs(r.property(key).toNumber() - want) < 0.01;
+        };
+
+        // A 1280x720 frame in a 640x360 box, no crop.
+        const QString cam = "{x:100,y:100,w:640,h:360,frameW:1280,frameH:720}";
+
+        // Bottom-right corner dragged mostly sideways: height follows to keep 16:9.
+        QJSValue r = run(cam, 4, 160, 10, "{}");
+        QVERIFY(near(r, "w", 800) && near(r, "h", 450) && near(r, "x", 100) && near(r, "y", 100));
+
+        // Top-left corner: the bottom-right corner stays put.
+        r = run(cam, 1, -160, 0, "{}");
+        QVERIFY(near(r, "w", 800) && near(r, "h", 450) && near(r, "x", -60) && near(r, "y", 10));
+
+        // Right edge: height follows and the box stays vertically centred.
+        r = run(cam, 8, 160, 0, "{}");
+        QVERIFY(near(r, "w", 800) && near(r, "h", 450) && near(r, "y", 55));
+
+        // Shift: free resize, old behaviour.
+        r = run(cam, 4, 160, 10, "{free:true}");
+        QVERIFY(near(r, "w", 800) && near(r, "h", 370));
+
+        // A distorted box snaps back to the source's shape on the first corner drag.
+        r = run("{x:0,y:0,w:400,h:400,frameW:1280,frameH:720}", 4, 0, 0, "{}");
+        QVERIFY(near(r, "w", 711.11) && near(r, "h", 400));
+
+        // Aspect uses the cropped frame: 1280-280 = 1000 wide, 720-220 = 500 tall -> 2:1.
+        r = run("{x:0,y:0,w:400,h:200,frameW:1280,frameH:720,cropLeft:280,cropTop:220}", 4, 100, 0, "{}");
+        QVERIFY(near(r, "w", 500) && near(r, "h", 250));
+
+        // Alt on the left edge: 2 px per canvas unit, so 50 units trims 100 px and the box
+        // shrinks from the left while the picture stays where it was.
+        r = run(cam, 7, 50, 0, "{crop:true}");
+        QCOMPARE(r.property("cropLeft").toInt(), 100);
+        QVERIFY(near(r, "x", 150) && near(r, "w", 590) && near(r, "h", 360));
+
+        // Alt on the bottom-right corner trims right and bottom.
+        r = run(cam, 4, -100, -60, "{crop:true}");
+        QCOMPARE(r.property("cropRight").toInt(), 200);
+        QCOMPARE(r.property("cropBottom").toInt(), 120);
+        QVERIFY(near(r, "w", 540) && near(r, "h", 300) && near(r, "x", 100));
+
+        // Dragging back out uncrops, but never below zero.
+        r = run("{x:150,y:100,w:590,h:360,frameW:1280,frameH:720,cropLeft:100}", 7, -500, 0, "{crop:true}");
+        QCOMPARE(r.property("cropLeft").toInt(), 0);
+        QVERIFY(near(r, "x", 100) && near(r, "w", 640));
+
+        // Without a frame yet there is nothing to crop against.
+        r = run("{x:0,y:0,w:200,h:100}", 7, 50, 0, "{crop:true}");
+        QVERIFY(near(r, "x", 0) && near(r, "w", 200));
+    }
+
+    void autoMonitorSkipsOmacastsOwnMonitor() {
+        const QStringList two{"HDMI-A-1", "HDMI-A-2"};
+        QCOMPARE(chooseAutoMonitor(two, "HDMI-A-1"), QString("HDMI-A-2"));
+        QCOMPARE(chooseAutoMonitor(two, "HDMI-A-2"), QString("HDMI-A-1"));
+        QCOMPARE(chooseAutoMonitor(two, QString()), QString("HDMI-A-1"));
+        // With one monitor there is nothing else to pick, so Auto keeps it.
+        QCOMPARE(chooseAutoMonitor({"eDP-1"}, "eDP-1"), QString("eDP-1"));
+        QCOMPARE(chooseAutoMonitor({}, "eDP-1"), QString());
     }
 
     void legacyMicrophoneIdIsMigrated() {

@@ -12,6 +12,9 @@
 #include <QUuid>
 #include <algorithm>
 
+// Crop is in source pixels; 8K frames need more than the old 1000 px limit.
+constexpr int kMaxCrop = 8000;
+
 namespace {
 
 QString makeUuid() {
@@ -679,16 +682,16 @@ void SceneModel::setSourceProperty(int index, const QString &key, const QVariant
         s.opacity = std::clamp(value.toDouble(), 0.0, 1.0);
         roles << OpacityRole;
     } else if (key == QLatin1String("cropLeft")) {
-        s.cropLeft = std::clamp(value.toInt(), 0, 1000);
+        s.cropLeft = std::clamp(value.toInt(), 0, kMaxCrop);
         roles << CropLeftRole;
     } else if (key == QLatin1String("cropTop")) {
-        s.cropTop = std::clamp(value.toInt(), 0, 1000);
+        s.cropTop = std::clamp(value.toInt(), 0, kMaxCrop);
         roles << CropTopRole;
     } else if (key == QLatin1String("cropRight")) {
-        s.cropRight = std::clamp(value.toInt(), 0, 1000);
+        s.cropRight = std::clamp(value.toInt(), 0, kMaxCrop);
         roles << CropRightRole;
     } else if (key == QLatin1String("cropBottom")) {
-        s.cropBottom = std::clamp(value.toInt(), 0, 1000);
+        s.cropBottom = std::clamp(value.toInt(), 0, kMaxCrop);
         roles << CropBottomRole;
     } else if (key == QLatin1String("loopMedia")) {
         s.loopMedia = value.toBool();
@@ -746,6 +749,19 @@ void SceneModel::setSourceGeometry(int index, double x, double y, double width, 
         emit selectedSourceChanged();
     save();
     emit sceneChanged();
+}
+
+void SceneModel::setSourceCropGeometry(int index, double x, double y, double width, double height, int cropLeft,
+                                       int cropTop, int cropRight, int cropBottom) {
+    if (index < 0 || index >= m_sources.size())
+        return;
+    SourceItem &s = m_sources[index];
+    s.cropLeft = std::clamp(cropLeft, 0, kMaxCrop);
+    s.cropTop = std::clamp(cropTop, 0, kMaxCrop);
+    s.cropRight = std::clamp(cropRight, 0, kMaxCrop);
+    s.cropBottom = std::clamp(cropBottom, 0, kMaxCrop);
+    emitRowChanged(index, {CropLeftRole, CropTopRole, CropRightRole, CropBottomRole});
+    setSourceGeometry(index, x, y, width, height); // emits, saves once
 }
 
 void SceneModel::fitSourceToCanvas(int index) {

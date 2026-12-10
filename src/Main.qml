@@ -54,6 +54,11 @@ ApplicationWindow {
 
     onActiveChanged: backend.setPreviewActive(active)
 
+    // Tell the capture side which monitor this window is on, so "Auto" picks a different one.
+    readonly property string ownScreen: screen ? screen.name : ""
+    onOwnScreenChanged: backend.setOwnScreen(ownScreen)
+    Component.onCompleted: backend.setOwnScreen(ownScreen)
+
     onClosing: function(close) {
         if (backend.recording || backend.paused) {
             close.accepted = false
@@ -84,7 +89,9 @@ ApplicationWindow {
 
     function inspectorDeviceModel(t) {
         if (t === 0) {
-            const list = [{ id: "auto_monitor", name: qsTr("Primary Monitor (Auto)") }]
+            const list = [{ id: "auto_monitor", name: backend.autoMonitor
+                                ? qsTr("Auto (%1)").arg(backend.autoMonitor)
+                                : qsTr("Auto") }]
             for (const m of backend.monitors)
                 list.push({ id: m.id, name: m.name })
             return list
@@ -116,6 +123,14 @@ ApplicationWindow {
             return list
         }
         return []
+    }
+
+    // Which monitor a Screen Capture source records, for the Sources list.
+    function screenTargetText(deviceId) {
+        void translator.language
+        if (!deviceId || deviceId === "auto_monitor")
+            return backend.autoMonitor ? qsTr("Auto: %1").arg(backend.autoMonitor) : qsTr("Auto")
+        return deviceId
     }
 
     function findComboIndex(modelList, id) {
@@ -389,6 +404,7 @@ ApplicationWindow {
                                 required property int filterCount
                                 required property bool hasVisual
                                 required property bool hasAudio
+                                required property string deviceId
 
                                 width: sourcesList.width
                                 height: 38
@@ -416,12 +432,26 @@ ApplicationWindow {
                                         }
                                     }
 
-                                    Label {
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        text: name
-                                        font.pixelSize: 12
+                                        spacing: 0
                                         opacity: sourceVisible ? 1.0 : 0.45
-                                        elide: Text.ElideRight
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: name
+                                            font.pixelSize: 12
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: sourceType === 0
+                                            text: win.screenTargetText(deviceId)
+                                            font.pixelSize: 10
+                                            color: theme.colors.muted
+                                            elide: Text.ElideRight
+                                        }
                                     }
 
                                     CompactButton {
@@ -531,7 +561,7 @@ ApplicationWindow {
                                     visible: win.selType >= 0 && win.selType <= 4
 
                                     Label {
-                                        text: qsTr("Device / Target")
+                                        text: win.selType === 0 ? qsTr("Monitor") : qsTr("Device / Target")
                                         font.pixelSize: 11
                                         color: theme.colors.muted
                                     }
@@ -1129,6 +1159,9 @@ ApplicationWindow {
                     { keys: "V", action: qsTr("Show or hide selected source") },
                     { keys: "L", action: qsTr("Lock or unlock selected visual layer") },
                     { keys: "Delete", action: qsTr("Remove selected source") },
+                    { keys: qsTr("Drag handle"), action: qsTr("Resize, keeping the source's shape") },
+                    { keys: qsTr("Shift + drag handle"), action: qsTr("Resize freely") },
+                    { keys: qsTr("Alt + drag handle"), action: qsTr("Crop the source") },
                     { keys: "Ctrl+,", action: qsTr("Open studio settings") },
                     { keys: "?", action: qsTr("Show or hide shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

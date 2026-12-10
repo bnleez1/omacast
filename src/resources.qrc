@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="CanvasStage.qml">CanvasStage.qml</file>
+        <file alias="canvasedit.mjs">canvasedit.mjs</file>
         <file alias="FiltersDrawer.qml">FiltersDrawer.qml</file>
         <file alias="AddSourceDialog.qml">AddSourceDialog.qml</file>
         <file alias="SettingsDialog.qml">SettingsDialog.qml</file>

@@ -54,7 +54,9 @@ Dialog {
             return list
         }
         if (t === 0) {
-            const list = [{ id: "auto_monitor", name: qsTr("Primary Monitor (Auto)") }]
+            const list = [{ id: "auto_monitor", name: backend.autoMonitor
+                                ? qsTr("Auto (%1)").arg(backend.autoMonitor)
+                                : qsTr("Auto") }]
             for (const m of backend.monitors)
                 list.push({ id: m.id, name: m.name })
             return list

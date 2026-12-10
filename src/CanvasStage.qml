@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import "canvasedit.mjs" as Edit
 
 Rectangle {
     id: stage
@@ -19,6 +20,32 @@ Rectangle {
 
     function toCanvasX(px) {
         return Math.max(0.0, Math.min(1920.0, (px - originX) / scaleX))
+    }
+
+    // Which handle (1..8), the body (0), or nothing (-1) is under a point on the stage.
+    function hitMode(px, py) {
+        const sx = originX + Number(sel.x) * scaleX
+        const sy = originY + Number(sel.y) * scaleY
+        const sw = Number(sel.width) * scaleX
+        const sh = Number(sel.height) * scaleY
+        const hit = 10
+        const spots = [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]]
+        for (let i = 0; i < spots.length; ++i) {
+            if (Math.abs(px - (sx + spots[i][0] * sw)) <= hit && Math.abs(py - (sy + spots[i][1] * sh)) <= hit)
+                return i + 1
+        }
+        if (px >= sx && px <= sx + sw && py >= sy && py <= sy + sh)
+            return 0
+        return -1
+    }
+
+    function cursorForMode(mode) {
+        if (mode === 1 || mode === 4) return Qt.SizeFDiagCursor
+        if (mode === 2 || mode === 3) return Qt.SizeBDiagCursor
+        if (mode === 5 || mode === 6) return Qt.SizeVerCursor
+        if (mode === 7 || mode === 8) return Qt.SizeHorCursor
+        if (mode === 0) return Qt.SizeAllCursor
+        return Qt.ArrowCursor
     }
 
     function toCanvasY(py) {
@@ -56,66 +83,59 @@ Rectangle {
             border.color: stage.selLocked ? theme.colors.muted : theme.accent
             radius: Math.min(2, theme.radius)
 
+            // Handles in drag-mode order 1..8: four corners, then top, bottom, left, right edges.
             Repeater {
-                model: stage.selLocked ? 0 : 4
+                model: stage.selLocked ? 0 : 8
                 delegate: Rectangle {
                     required property int index
-                    width: 10
-                    height: 10
+                    readonly property var spot: [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]][index]
+                    width: index < 4 ? 10 : 8
+                    height: index < 4 ? 10 : 8
                     radius: Math.min(2, theme.radius)
                     color: theme.accent
                     border.color: theme.background
                     border.width: 1
-                    x: (index % 2 === 0) ? -5 : parent.width - 5
-                    y: (index < 2) ? -5 : parent.height - 5
+                    x: spot[0] * parent.width - width / 2
+                    y: spot[1] * parent.height - height / 2
                 }
             }
         }
 
+        // Drag a source to move it. Corner and edge handles resize it and keep its aspect
+        // ratio (hold Shift to resize freely). Hold Alt on a handle to crop instead, as in OBS.
         MouseArea {
             id: stageDrag
             anchors.fill: parent
             hoverEnabled: true
             preventStealing: true
+            cursorShape: stage.cursorForMode(dragging ? dragMode : hoverMode)
 
             property bool dragging: false
-            property int dragMode: 0 // 0=move, 1=TL, 2=TR, 3=BL, 4=BR
+            property int dragMode: 0 // see canvasedit.mjs
+            property int hoverMode: -1
             property real startMouseX: 0
             property real startMouseY: 0
-            property real origX: 0
-            property real origY: 0
-            property real origW: 0
-            property real origH: 0
+            property var start: null
+
+            function beginDrag(mouse, mode, src) {
+                const frame = backend.sourceFrameSize(String(src.id))
+                dragging = true
+                dragMode = mode
+                startMouseX = mouse.x
+                startMouseY = mouse.y
+                start = {
+                    x: Number(src.x), y: Number(src.y), w: Number(src.width), h: Number(src.height),
+                    cropLeft: Number(src.cropLeft || 0), cropTop: Number(src.cropTop || 0),
+                    cropRight: Number(src.cropRight || 0), cropBottom: Number(src.cropBottom || 0),
+                    frameW: frame.width > 0 ? frame.width : 0, frameH: frame.height > 0 ? frame.height : 0,
+                }
+            }
 
             onPressed: function(mouse) {
                 if (stage.selVisual && !stage.selLocked) {
-                    const sx = stage.originX + Number(stage.sel.x) * stage.scaleX
-                    const sy = stage.originY + Number(stage.sel.y) * stage.scaleY
-                    const sw = Number(stage.sel.width) * stage.scaleX
-                    const sh = Number(stage.sel.height) * stage.scaleY
-                    const hit = 14
-
-                    let mode = -1
-                    if (Math.abs(mouse.x - sx) <= hit && Math.abs(mouse.y - sy) <= hit)
-                        mode = 1
-                    else if (Math.abs(mouse.x - (sx + sw)) <= hit && Math.abs(mouse.y - sy) <= hit)
-                        mode = 2
-                    else if (Math.abs(mouse.x - sx) <= hit && Math.abs(mouse.y - (sy + sh)) <= hit)
-                        mode = 3
-                    else if (Math.abs(mouse.x - (sx + sw)) <= hit && Math.abs(mouse.y - (sy + sh)) <= hit)
-                        mode = 4
-                    else if (mouse.x >= sx && mouse.x <= sx + sw && mouse.y >= sy && mouse.y <= sy + sh)
-                        mode = 0
-
+                    const mode = stage.hitMode(mouse.x, mouse.y)
                     if (mode >= 0) {
-                        dragging = true
-                        dragMode = mode
-                        startMouseX = mouse.x
-                        startMouseY = mouse.y
-                        origX = Number(stage.sel.x)
-                        origY = Number(stage.sel.y)
-                        origW = Number(stage.sel.width)
-                        origH = Number(stage.sel.height)
+                        beginDrag(mouse, mode, stage.sel)
                         return
                     }
                 }
@@ -125,56 +145,33 @@ Rectangle {
                 const cy = stage.toCanvasY(mouse.y)
                 if (backend.scene.selectAtCanvasPoint(cx, cy)) {
                     const nextSel = backend.scene.selectedSource
-                    if (nextSel && nextSel.hasVisual && !nextSel.locked) {
-                        dragging = true
-                        dragMode = 0
-                        startMouseX = mouse.x
-                        startMouseY = mouse.y
-                        origX = Number(nextSel.x)
-                        origY = Number(nextSel.y)
-                        origW = Number(nextSel.width)
-                        origH = Number(nextSel.height)
-                    }
+                    if (nextSel && nextSel.hasVisual && !nextSel.locked)
+                        beginDrag(mouse, 0, nextSel)
                 }
             }
 
             onPositionChanged: function(mouse) {
-                if (!dragging || stage.selLocked)
+                if (!dragging) {
+                    hoverMode = (stage.selVisual && !stage.selLocked) ? stage.hitMode(mouse.x, mouse.y) : -1
+                    return
+                }
+                if (stage.selLocked || !start)
                     return
                 const dx = (mouse.x - startMouseX) / stage.scaleX
                 const dy = (mouse.y - startMouseY) / stage.scaleY
-                const minSize = 80.0
-
-                let nx = origX
-                let ny = origY
-                let nw = origW
-                let nh = origH
-
-                if (dragMode === 0) {
-                    nx = origX + dx
-                    ny = origY + dy
-                } else if (dragMode === 1) {
-                    nw = Math.max(minSize, origW - dx)
-                    nh = Math.max(minSize, origH - dy)
-                    nx = origX + (origW - nw)
-                    ny = origY + (origH - nh)
-                } else if (dragMode === 2) {
-                    nw = Math.max(minSize, origW + dx)
-                    nh = Math.max(minSize, origH - dy)
-                    ny = origY + (origH - nh)
-                } else if (dragMode === 3) {
-                    nw = Math.max(minSize, origW - dx)
-                    nh = Math.max(minSize, origH + dy)
-                    nx = origX + (origW - nw)
-                } else if (dragMode === 4) {
-                    nw = Math.max(minSize, origW + dx)
-                    nh = Math.max(minSize, origH + dy)
-                }
-
-                backend.scene.setSourceGeometry(backend.scene.selectedIndex, nx, ny, nw, nh)
+                const crop = (mouse.modifiers & Qt.AltModifier) !== 0
+                const free = (mouse.modifiers & Qt.ShiftModifier) !== 0
+                const r = Edit.drag(start, dragMode, dx, dy, { crop: crop, free: free })
+                const index = backend.scene.selectedIndex
+                if (crop && dragMode !== 0)
+                    backend.scene.setSourceCropGeometry(index, r.x, r.y, r.w, r.h,
+                                                        r.cropLeft, r.cropTop, r.cropRight, r.cropBottom)
+                else
+                    backend.scene.setSourceGeometry(index, r.x, r.y, r.w, r.h)
             }
 
             onReleased: dragging = false
+            onExited: hoverMode = -1
         }
 
         DropArea {

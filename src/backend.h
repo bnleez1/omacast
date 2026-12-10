@@ -39,6 +39,7 @@ class Backend : public QObject {
     Q_PROPERTY(Recorder *recorder READ recorder CONSTANT)
     Q_PROPERTY(QVariantList monitors READ monitors NOTIFY monitorsChanged)
     Q_PROPERTY(QVariantList windows READ windows NOTIFY windowsChanged)
+    Q_PROPERTY(QString autoMonitor READ autoMonitor NOTIFY monitorsChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY statusChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY statusChanged)
     Q_PROPERTY(bool finalizing READ finalizing NOTIFY statusChanged)
@@ -59,6 +60,7 @@ public:
 
     QVariantList monitors() const { return m_wayland.monitors(); }
     QVariantList windows() const { return m_wayland.windows(); }
+    QString autoMonitor() const { return m_wayland.autoMonitorId(); }
 
     bool recording() const { return m_recorder.state() == Recorder::Recording; }
     bool paused() const { return m_recorder.state() == Recorder::Paused; }
@@ -77,6 +79,8 @@ public:
     void setAccentColor(const QColor &accent);
 
     Q_INVOKABLE void setPreviewActive(bool active);
+    Q_INVOKABLE QSize sourceFrameSize(const QString &sourceId) { return m_compositor.sourceFrameSize(sourceId); }
+    Q_INVOKABLE void setOwnScreen(const QString &connector) { m_wayland.setAvoidOutput(connector); }
     Q_INVOKABLE void toggleRecordPause();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void pickImageForSource(int targetIndex = -1, double dropX = -1.0, double dropY = -1.0);

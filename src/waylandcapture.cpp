@@ -486,7 +486,8 @@ const wl_registry_listener kRegistryListener = {
     },
 };
 
-WaylandOutput *matchOutput(const WaylandContext &ctx, const QString &deviceId, const QRect &region) {
+WaylandOutput *matchOutput(const WaylandContext &ctx, const QString &deviceId, const QRect &region,
+                           const QString &avoid) {
     if (ctx.outputs.isEmpty())
         return nullptr;
 
@@ -505,6 +506,14 @@ WaylandOutput *matchOutput(const WaylandContext &ctx, const QString &deviceId, c
             if (out->connector == deviceId)
                 return out;
         }
+    }
+    QStringList connectors;
+    for (const WaylandOutput *out : ctx.outputs)
+        connectors << out->connector;
+    const QString wanted = chooseAutoMonitor(connectors, avoid);
+    for (WaylandOutput *out : ctx.outputs) {
+        if (out->connector == wanted)
+            return out;
     }
     return ctx.outputs.first();
 }
@@ -608,6 +617,14 @@ void destroyContext(WaylandContext &ctx) {
 
 } // namespace
 
+QString chooseAutoMonitor(const QStringList &connectors, const QString &avoid) {
+    for (const QString &c : connectors) {
+        if (!c.isEmpty() && c != avoid)
+            return c;
+    }
+    return connectors.isEmpty() ? QString() : connectors.first();
+}
+
 WaylandCaptureManager::WaylandCaptureManager(QObject *parent) : QObject(parent) {}
 
 WaylandCaptureManager::~WaylandCaptureManager() {
@@ -667,6 +684,25 @@ void WaylandCaptureManager::setTargets(const QVector<CaptureTargetSpec> &targets
         m_targets = targets;
     }
     wakeWorker();
+}
+
+void WaylandCaptureManager::setAvoidOutput(const QString &connector) {
+    {
+        QMutexLocker locker(&m_stateMutex);
+        if (m_avoidOutput == connector)
+            return;
+        m_avoidOutput = connector;
+    }
+    emit monitorsChanged();
+    wakeWorker();
+}
+
+QString WaylandCaptureManager::autoMonitorId() const {
+    QMutexLocker locker(&m_stateMutex);
+    QStringList ids;
+    for (const QVariant &m : m_monitors)
+        ids << m.toMap().value("id").toString();
+    return chooseAutoMonitor(ids, m_avoidOutput);
 }
 
 void WaylandCaptureManager::setRecording(bool recording) {
@@ -854,9 +890,11 @@ void WaylandCaptureManager::runWorker() {
             if (elapsedMs >= intervalMs) {
                 lastCapture = now;
                 QVector<CaptureTargetSpec> targets;
+                QString avoidOutput;
                 {
                     QMutexLocker locker(&m_stateMutex);
                     targets = m_targets;
+                    avoidOutput = m_avoidOutput;
                 }
 
                 QSet<QString> aliveIds;
@@ -879,7 +917,7 @@ void WaylandCaptureManager::runWorker() {
                     job->yInvert = false;
 
                     if (t.sourceType == SceneModel::ScreenCapture && ctx.screencopyMgr) {
-                        WaylandOutput *out = matchOutput(ctx, t.deviceId, t.regionRect);
+                        WaylandOutput *out = matchOutput(ctx, t.deviceId, t.regionRect, avoidOutput);
                         if (!out || !out->output)
                             continue;
                         job->isWindow = false;

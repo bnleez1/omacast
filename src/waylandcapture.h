@@ -4,6 +4,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QRect>
+#include <QStringList>
 #include <QVariantList>
 #include <QVector>
 #include <atomic>
@@ -14,6 +15,10 @@ class QProcess;
 class QScreenCapture;
 class QThread;
 class QVideoSink;
+
+// The monitor "Auto" captures: the first one that is not `avoid` (the monitor Omacast's own
+// window is on), so a multi-monitor setup does not record the app into itself.
+QString chooseAutoMonitor(const QStringList &connectors, const QString &avoid);
 
 struct CaptureTargetSpec {
     QString sourceId;
@@ -40,6 +45,9 @@ public:
     void setTargets(const QVector<CaptureTargetSpec> &targets);
     void setRecording(bool recording);
     void setPreviewPaused(bool paused);
+    // Connector of the monitor Omacast's window is on (e.g. HDMI-A-1); Auto skips it.
+    void setAvoidOutput(const QString &connector);
+    QString autoMonitorId() const;
 
     QVariantList monitors() const;
     QVariantList windows() const;
@@ -67,6 +75,7 @@ private:
     QVector<CaptureTargetSpec> m_targets;
     QVariantList m_monitors;
     QVariantList m_windows;
+    QString m_avoidOutput;
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_recording{false};

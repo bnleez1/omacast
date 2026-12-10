@@ -287,6 +287,15 @@ void Compositor::syncSources() {
         m_wayland->setTargets(waylandTargets);
 }
 
+QSize Compositor::sourceFrameSize(const QString &sourceId) {
+    const SourceItem *src = m_scene ? m_scene->sourceById(sourceId) : nullptr;
+    if (!src)
+        return {};
+    if (src->type == SourceItem::Type::ImageOverlay)
+        return loadOverlayImage(src->filePath).size();
+    return m_frames.value(sourceId).size();
+}
+
 QImage Compositor::loadOverlayImage(const QString &filePath) {
     if (filePath.isEmpty())
         return {};
