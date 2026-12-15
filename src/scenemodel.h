@@ -44,6 +44,7 @@ struct SourceItem {
     int cropTop = 0;
     int cropRight = 0;
     int cropBottom = 0;
+    QString maskShape = QStringLiteral("none");
 
     QRect regionRect;
     bool loopMedia = true;
@@ -70,9 +71,19 @@ struct SourceItem {
     QVariantMap toVariantMap() const;
 };
 
+struct SceneEntry {
+    QString id;
+    QString name;
+    QVector<SourceItem> sources;
+};
+
 class SceneModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(QVariantList scenes READ scenesList NOTIFY scenesChanged)
+    Q_PROPERTY(int sceneCount READ sceneCount NOTIFY scenesChanged)
+    Q_PROPERTY(int activeSceneIndex READ activeSceneIndex WRITE setActiveSceneIndex NOTIFY activeSceneChanged)
+    Q_PROPERTY(QString activeSceneName READ activeSceneName NOTIFY activeSceneChanged)
     Q_PROPERTY(int selectedIndex READ selectedIndex WRITE setSelectedIndex NOTIFY selectedIndexChanged)
     Q_PROPERTY(QVariantMap selectedSource READ selectedSource NOTIFY selectedSourceChanged)
     Q_PROPERTY(QVariantMap selectedFilters READ selectedFilters NOTIFY selectedFiltersChanged)
@@ -120,6 +131,7 @@ public:
         CropTopRole,
         CropRightRole,
         CropBottomRole,
+        MaskShapeRole,
         RegionRectRole,
         LoopMediaRole,
         MediaPlayingRole,
@@ -144,6 +156,15 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     int count() const { return m_sources.size(); }
+    QVariantList scenesList() const;
+    int sceneCount() const { return m_scenes.size(); }
+    int activeSceneIndex() const { return m_activeSceneIndex; }
+    QString activeSceneName() const;
+    Q_INVOKABLE void setActiveSceneIndex(int index);
+    Q_INVOKABLE int addScene(const QString &name = {}, bool duplicateCurrent = false);
+    Q_INVOKABLE bool removeScene(int index);
+    Q_INVOKABLE void renameScene(int index, const QString &name);
+
     int selectedIndex() const { return m_selectedIndex; }
     void setSelectedIndex(int index);
 
@@ -192,12 +213,14 @@ public:
     Q_INVOKABLE void setRegionRect(int index, int x, int y, int width, int height);
     Q_INVOKABLE void clearRegionRect(int index);
     Q_INVOKABLE bool selectAtCanvasPoint(double canvasX, double canvasY);
+    Q_INVOKABLE QVariantList otherVisualRects(int excludeIndex) const;
 
     // Filter controls target either a specified audio source id or the current audio source.
     Q_INVOKABLE void selectAudioSource(const QString &id);
     Q_INVOKABLE void setAudioFiltersEnabled(const QString &id, bool enabled);
     Q_INVOKABLE void setAudioFilterParam(const QString &id, const QString &key, const QVariant &value);
     Q_INVOKABLE void resetAudioFiltersToVoicePreset(const QString &id);
+    Q_INVOKABLE void applyAudioFilterPreset(const QString &id, const QString &preset);
 
     void updateAudioMeters(const QString &id, double levelDb, double peakDb, bool gateOpen);
     int hitTestVisual(double canvasX, double canvasY) const;
@@ -208,6 +231,8 @@ public:
 
 signals:
     void countChanged();
+    void scenesChanged();
+    void activeSceneChanged();
     void selectedIndexChanged();
     void selectedSourceChanged();
     void selectedFiltersChanged();
@@ -221,11 +246,15 @@ signals:
 private:
     void ensureValidSelection();
     void ensureAudioSelection();
+    void syncActiveSceneToStorage() const;
+    QString nextSceneName() const;
     QString defaultOutputDir() const;
     void emitRowChanged(int index, const QList<int> &roles = {});
 
     QString m_configDir;
     QString m_configPath;
+    mutable QVector<SceneEntry> m_scenes;
+    int m_activeSceneIndex = 0;
     QVector<SourceItem> m_sources;
     int m_selectedIndex = -1;
     QString m_selectedAudioId;

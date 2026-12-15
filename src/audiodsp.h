@@ -9,8 +9,12 @@
 struct SpeexPreprocessState_;
 struct DenoiseState;
 
-// Serializable configuration for the 5-stage per-source audio filter chain.
+// Serializable configuration for the 7-stage per-source audio filter chain.
 struct AudioFilterChain {
+    // Stage 0: High-Pass Filter (Subsonic / Rumble Cut)
+    bool hpfEnabled = false;
+    double hpfFreqHz = 80.0;
+
     // Stage 1: Noise Gate
     bool gateEnabled = true;
     double gateCloseDb = -40.0;
@@ -38,12 +42,18 @@ struct AudioFilterChain {
     double compReleaseMs = 60.0;
     double compOutputGainDb = 7.0;
 
-    // Stage 5: Limiter
+    // Stage 5: Gain
+    bool gainEnabled = false;
+    double gainDb = 0.0;
+
+    // Stage 6: Limiter
     bool limiterEnabled = true;
     double limiterThresholdDb = -6.0;
     double limiterReleaseMs = 60.0;
 
     static AudioFilterChain voicePreset();
+    static AudioFilterChain broadcastPreset();
+    static AudioFilterChain radioVoicePreset();
     static AudioFilterChain flatPreset();
 
     int enabledStageCount() const;
@@ -62,7 +72,7 @@ struct AudioMeterReading {
     bool gateOpen = true;
 };
 
-// Stateful 48 kHz real-time 5-stage DSP processor (Gate -> Suppression -> 3-Band EQ -> Compressor -> Limiter).
+// Stateful 48 kHz real-time 7-stage DSP processor (HPF -> Gate -> Suppression -> 3-Band EQ -> Compressor -> Gain -> Limiter).
 class AudioDspProcessor {
 public:
     static constexpr int kSampleRate = 48000;
@@ -96,6 +106,7 @@ private:
         std::array<double, 2> z1{0.0, 0.0};
         std::array<double, 2> z2{0.0, 0.0};
 
+        void setHighPass(double freq, double sampleRate);
         void setLowShelf(double freq, double gainDb, double sampleRate);
         void setPeaking(double freq, double q, double gainDb, double sampleRate);
         void setHighShelf(double freq, double gainDb, double sampleRate);
@@ -105,6 +116,7 @@ private:
 
     void ensureSuppressors();
     void destroySuppressors();
+    void updateHpfCoefficients();
     void updateEqCoefficients();
     void processBlock480(float *block);
 
@@ -113,6 +125,11 @@ private:
     bool m_bypassed = false;
 
     std::vector<float> m_inputFifo;
+
+    // Stage 0: High-Pass Filter state
+    Biquad m_hpf;
+    double m_hpfFreqHz = 80.0;
+    bool m_hpfCoeffsValid = false;
 
     // Stage 1: Noise Gate state
     float m_gateDetector = 0.0f;

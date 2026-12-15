@@ -101,8 +101,32 @@ Rectangle {
             }
         }
 
+        // Snap guide lines shown while dragging/resizing snaps to canvas edges, center, or other sources.
+        Rectangle {
+            id: snapGuideX
+            visible: stageDrag.dragging && stageDrag.snapX !== null && stageImage.paintedWidth > 0
+            x: Math.max(stage.originX, Math.min(stage.originX + stageImage.paintedWidth - 1,
+                        stage.originX + Number(stageDrag.snapX || 0) * stage.scaleX))
+            y: stage.originY
+            width: 1
+            height: stageImage.paintedHeight
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.85)
+        }
+
+        Rectangle {
+            id: snapGuideY
+            visible: stageDrag.dragging && stageDrag.snapY !== null && stageImage.paintedHeight > 0
+            x: stage.originX
+            y: Math.max(stage.originY, Math.min(stage.originY + stageImage.paintedHeight - 1,
+                        stage.originY + Number(stageDrag.snapY || 0) * stage.scaleY))
+            width: stageImage.paintedWidth
+            height: 1
+            color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.85)
+        }
+
         // Drag a source to move it. Corner and edge handles resize it and keep its aspect
-        // ratio (hold Shift to resize freely). Hold Alt on a handle to crop instead, as in OBS.
+        // ratio (hold Shift to resize freely). Hold Alt on a handle to crop instead, and
+        // hold Ctrl to disable edge/corner snapping, as in OBS Studio.
         MouseArea {
             id: stageDrag
             anchors.fill: parent
@@ -116,6 +140,9 @@ Rectangle {
             property real startMouseX: 0
             property real startMouseY: 0
             property var start: null
+            property var snapOthers: []
+            property var snapX: null
+            property var snapY: null
 
             function beginDrag(mouse, mode, src) {
                 const frame = backend.sourceFrameSize(String(src.id))
@@ -123,6 +150,9 @@ Rectangle {
                 dragMode = mode
                 startMouseX = mouse.x
                 startMouseY = mouse.y
+                snapX = null
+                snapY = null
+                snapOthers = backend.scene.otherVisualRects(backend.scene.selectedIndex)
                 start = {
                     x: Number(src.x), y: Number(src.y), w: Number(src.width), h: Number(src.height),
                     cropLeft: Number(src.cropLeft || 0), cropTop: Number(src.cropTop || 0),
@@ -161,7 +191,13 @@ Rectangle {
                 const dy = (mouse.y - startMouseY) / stage.scaleY
                 const crop = (mouse.modifiers & Qt.AltModifier) !== 0
                 const free = (mouse.modifiers & Qt.ShiftModifier) !== 0
-                const r = Edit.drag(start, dragMode, dx, dy, { crop: crop, free: free })
+                const snap = (mouse.modifiers & Qt.ControlModifier) === 0
+                const snapDist = stage.scaleX > 0 ? (10.0 / stage.scaleX) : Edit.DEFAULT_SNAP_DIST
+                const r = Edit.drag(start, dragMode, dx, dy, {
+                    crop: crop, free: free, snap: snap, snapDist: snapDist, others: snapOthers,
+                })
+                snapX = r.snapX
+                snapY = r.snapY
                 const index = backend.scene.selectedIndex
                 if (crop && dragMode !== 0)
                     backend.scene.setSourceCropGeometry(index, r.x, r.y, r.w, r.h,
@@ -170,7 +206,16 @@ Rectangle {
                     backend.scene.setSourceGeometry(index, r.x, r.y, r.w, r.h)
             }
 
-            onReleased: dragging = false
+            onReleased: {
+                dragging = false
+                snapX = null
+                snapY = null
+            }
+            onCanceled: {
+                dragging = false
+                snapX = null
+                snapY = null
+            }
             onExited: hoverMode = -1
         }
 

@@ -93,6 +93,7 @@ QJsonObject SourceItem::toJson() const {
         {"cropTop", cropTop},
         {"cropRight", cropRight},
         {"cropBottom", cropBottom},
+        {"maskShape", maskShape},
         {"loopMedia", loopMedia},
         {"text", text},
         {"subtitle", subtitle},
@@ -131,6 +132,15 @@ SourceItem SourceItem::fromJson(const QJsonObject &obj) {
     item.cropTop = std::max(0, obj.value("cropTop").toInt(0));
     item.cropRight = std::max(0, obj.value("cropRight").toInt(0));
     item.cropBottom = std::max(0, obj.value("cropBottom").toInt(0));
+    const QString defaultMask = (item.type == Type::CameraCapture) ? QStringLiteral("squircle") : QStringLiteral("none");
+    const QString rawMask = obj.contains("maskShape") ? obj.value("maskShape").toString() : defaultMask;
+    if (rawMask == QLatin1String("squircle") || rawMask == QLatin1String("bevel")
+        || rawMask == QLatin1String("rounded") || rawMask == QLatin1String("circle")
+        || rawMask == QLatin1String("hexagon") || rawMask == QLatin1String("none")) {
+        item.maskShape = rawMask;
+    } else {
+        item.maskShape = defaultMask;
+    }
 
     if (obj.contains("regionRect") && obj.value("regionRect").isObject()) {
         const QJsonObject r = obj.value("regionRect").toObject();
@@ -178,6 +188,7 @@ QVariantMap SourceItem::toVariantMap() const {
         {"cropTop", cropTop},
         {"cropRight", cropRight},
         {"cropBottom", cropBottom},
+        {"maskShape", maskShape},
         {"hasRegion", !regionRect.isEmpty()},
         {"regionText", regionRect.isEmpty() ? QString()
                                             : QStringLiteral("%1x%2+%3+%4")
@@ -262,6 +273,7 @@ QVariant SceneModel::data(const QModelIndex &index, int role) const {
     case CropTopRole: return s.cropTop;
     case CropRightRole: return s.cropRight;
     case CropBottomRole: return s.cropBottom;
+    case MaskShapeRole: return s.maskShape;
     case RegionRectRole: return s.regionRect;
     case LoopMediaRole: return s.loopMedia;
     case MediaPlayingRole: return s.mediaPlaying;
@@ -302,6 +314,7 @@ QHash<int, QByteArray> SceneModel::roleNames() const {
         {CropTopRole, "cropTop"},
         {CropRightRole, "cropRight"},
         {CropBottomRole, "cropBottom"},
+        {MaskShapeRole, "maskShape"},
         {RegionRectRole, "regionRect"},
         {LoopMediaRole, "loopMedia"},
         {MediaPlayingRole, "mediaPlaying"},
@@ -459,14 +472,15 @@ void SceneModel::resetToDefaults() {
     webcam.deviceId = QStringLiteral("auto_camera");
     webcam.visible = true;
     webcam.locked = false;
-    webcam.x = 1440.0;
-    webcam.y = 740.0;
     webcam.width = 440.0;
     webcam.height = 310.0;
+    webcam.x = 1920.0 - webcam.width;
+    webcam.y = 1080.0 - webcam.height;
     webcam.cropLeft = 25;
     webcam.cropTop = 42;
     webcam.cropRight = 53;
     webcam.cropBottom = 0;
+    webcam.maskShape = QStringLiteral("squircle");
     m_sources.append(webcam);
 
     SourceItem screen;
@@ -482,6 +496,10 @@ void SceneModel::resetToDefaults() {
     screen.height = 1080.0;
     m_sources.append(screen);
 
+    m_scenes.clear();
+    m_scenes.append(SceneEntry{makeUuid(), tr("Scene %1").arg(1), m_sources});
+    m_activeSceneIndex = 0;
+
     m_selectedIndex = 0;
     m_selectedAudioId = mic.id;
     const bool lufsChanged = (m_targetLufs != -14);
@@ -491,6 +509,8 @@ void SceneModel::resetToDefaults() {
     save();
     if (lufsChanged)
         emit settingsChanged();
+    emit scenesChanged();
+    emit activeSceneChanged();
     emit countChanged();
     emit selectedIndexChanged();
     emit selectedSourceChanged();
@@ -498,6 +518,134 @@ void SceneModel::resetToDefaults() {
     emit selectedFiltersChanged();
     emit selectedAudioMeterChanged();
     emit sceneChanged();
+}
+
+QVariantList SceneModel::scenesList() const {
+    syncActiveSceneToStorage();
+    QVariantList list;
+    for (int i = 0; i < m_scenes.size(); ++i) {
+        const SceneEntry &sc = m_scenes.at(i);
+        list.push_back(QVariantMap{
+            {QStringLiteral("id"), sc.id},
+            {QStringLiteral("name"), sc.name},
+            {QStringLiteral("sourceCount"), sc.sources.size()},
+        });
+    }
+    return list;
+}
+
+QString SceneModel::activeSceneName() const {
+    if (m_activeSceneIndex >= 0 && m_activeSceneIndex < m_scenes.size())
+        return m_scenes.at(m_activeSceneIndex).name;
+    return tr("Scene %1").arg(1);
+}
+
+QString SceneModel::nextSceneName() const {
+    for (int n = m_scenes.size() + 1; n < m_scenes.size() + 1000; ++n) {
+        const QString candidate = tr("Scene %1").arg(n);
+        bool exists = false;
+        for (const SceneEntry &sc : m_scenes) {
+            if (sc.name == candidate) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists)
+            return candidate;
+    }
+    return tr("Scene %1").arg(m_scenes.size() + 1);
+}
+
+void SceneModel::syncActiveSceneToStorage() const {
+    if (m_scenes.isEmpty()) {
+        m_scenes.append(SceneEntry{makeUuid(), tr("Scene %1").arg(1), m_sources});
+        return;
+    }
+    const int idx = std::clamp(m_activeSceneIndex, 0, int(m_scenes.size()) - 1);
+    m_scenes[idx].sources = m_sources;
+}
+
+void SceneModel::setActiveSceneIndex(int index) {
+    if (index < 0 || index >= m_scenes.size() || index == m_activeSceneIndex)
+        return;
+    syncActiveSceneToStorage();
+
+    beginResetModel();
+    m_activeSceneIndex = index;
+    m_sources = m_scenes.at(m_activeSceneIndex).sources;
+    m_selectedIndex = m_sources.isEmpty() ? -1 : 0;
+    m_selectedAudioId.clear();
+    endResetModel();
+
+    ensureAudioSelection();
+    save();
+    emit activeSceneChanged();
+    emit scenesChanged();
+    emit countChanged();
+    emit selectedIndexChanged();
+    emit selectedSourceChanged();
+    emit selectedFiltersChanged();
+    emit selectedAudioMeterChanged();
+    emit sceneChanged();
+}
+
+int SceneModel::addScene(const QString &name, bool duplicateCurrent) {
+    syncActiveSceneToStorage();
+    SceneEntry entry;
+    entry.id = makeUuid();
+    entry.name = name.trimmed().isEmpty() ? nextSceneName() : name.trimmed();
+    if (duplicateCurrent) {
+        entry.sources = m_sources;
+        for (SourceItem &s : entry.sources)
+            s.id = makeUuid();
+    }
+    m_scenes.append(entry);
+    const int newIndex = m_scenes.size() - 1;
+    setActiveSceneIndex(newIndex);
+    return newIndex;
+}
+
+bool SceneModel::removeScene(int index) {
+    if (m_scenes.size() <= 1 || index < 0 || index >= m_scenes.size())
+        return false;
+    syncActiveSceneToStorage();
+    m_scenes.removeAt(index);
+
+    const int nextIndex = (index < m_activeSceneIndex)
+                              ? (m_activeSceneIndex - 1)
+                              : std::min(m_activeSceneIndex, int(m_scenes.size()) - 1);
+
+    beginResetModel();
+    m_activeSceneIndex = nextIndex;
+    m_sources = m_scenes.at(m_activeSceneIndex).sources;
+    m_selectedIndex = m_sources.isEmpty() ? -1 : 0;
+    m_selectedAudioId.clear();
+    endResetModel();
+
+    ensureAudioSelection();
+    save();
+    emit activeSceneChanged();
+    emit scenesChanged();
+    emit countChanged();
+    emit selectedIndexChanged();
+    emit selectedSourceChanged();
+    emit selectedFiltersChanged();
+    emit selectedAudioMeterChanged();
+    emit sceneChanged();
+    return true;
+}
+
+void SceneModel::renameScene(int index, const QString &name) {
+    if (index < 0 || index >= m_scenes.size())
+        return;
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty() || trimmed == m_scenes.at(index).name)
+        return;
+    m_scenes[index].name = trimmed;
+    save();
+    emit scenesChanged();
+    if (index == m_activeSceneIndex)
+        emit activeSceneChanged();
 }
 
 QString SceneModel::addSource(int typeInt, const QString &name, const QString &deviceId, const QString &filePath,
@@ -536,10 +684,11 @@ QString SceneModel::addSource(int typeInt, const QString &name, const QString &d
     case SourceItem::Type::CameraCapture:
         if (item.deviceId.isEmpty())
             item.deviceId = QStringLiteral("auto_camera");
+        item.maskShape = QStringLiteral("squircle");
         placeAt(480.0, 360.0);
         if (!hasPoint) {
-            item.x = 60.0;
-            item.y = 660.0;
+            item.x = 1920.0 - item.width;
+            item.y = 1080.0 - item.height;
         }
         break;
     case SourceItem::Type::MicrophoneAudio:
@@ -693,6 +842,13 @@ void SceneModel::setSourceProperty(int index, const QString &key, const QVariant
     } else if (key == QLatin1String("cropBottom")) {
         s.cropBottom = std::clamp(value.toInt(), 0, kMaxCrop);
         roles << CropBottomRole;
+    } else if (key == QLatin1String("maskShape")) {
+        const QString v = value.toString();
+        if (v == QLatin1String("squircle") || v == QLatin1String("bevel") || v == QLatin1String("rounded")
+            || v == QLatin1String("circle") || v == QLatin1String("hexagon") || v == QLatin1String("none")) {
+            s.maskShape = v;
+            roles << MaskShapeRole;
+        }
     } else if (key == QLatin1String("loopMedia")) {
         s.loopMedia = value.toBool();
         roles << LoopMediaRole;
@@ -774,18 +930,17 @@ void SceneModel::placeCornerPip(int index, const QString &corner) {
     const SourceItem &s = m_sources.at(index);
     const double w = s.width;
     const double h = s.height;
-    const double pad = 40.0;
-    double nx = 1920.0 - w - pad;
-    double ny = 1080.0 - h - pad + 10.0;
+    double nx = 1920.0 - w;
+    double ny = 1080.0 - h;
     if (corner == QLatin1String("bottom-left")) {
-        nx = pad;
-        ny = 1080.0 - h - pad;
+        nx = 0.0;
+        ny = 1080.0 - h;
     } else if (corner == QLatin1String("top-right")) {
-        nx = 1920.0 - w - pad;
-        ny = pad;
+        nx = 1920.0 - w;
+        ny = 0.0;
     } else if (corner == QLatin1String("top-left")) {
-        nx = pad;
-        ny = pad;
+        nx = 0.0;
+        ny = 0.0;
     }
     setSourceGeometry(index, nx, ny, w, h);
 }
@@ -822,6 +977,24 @@ void SceneModel::setRegionRect(int index, int x, int y, int width, int height) {
 
 void SceneModel::clearRegionRect(int index) {
     setRegionRect(index, 0, 0, 0, 0);
+}
+
+QVariantList SceneModel::otherVisualRects(int excludeIndex) const {
+    QVariantList rects;
+    for (int i = 0; i < m_sources.size(); ++i) {
+        if (i == excludeIndex)
+            continue;
+        const SourceItem &s = m_sources.at(i);
+        if (!s.visible || !s.hasVisual())
+            continue;
+        rects.push_back(QVariantMap{
+            {QStringLiteral("x"), s.x},
+            {QStringLiteral("y"), s.y},
+            {QStringLiteral("w"), s.width},
+            {QStringLiteral("h"), s.height},
+        });
+    }
+    return rects;
 }
 
 void SceneModel::selectAudioSource(const QString &id) {
@@ -861,12 +1034,27 @@ void SceneModel::setAudioFilterParam(const QString &id, const QString &key, cons
 }
 
 void SceneModel::resetAudioFiltersToVoicePreset(const QString &id) {
+    applyAudioFilterPreset(id, QStringLiteral("voice"));
+}
+
+void SceneModel::applyAudioFilterPreset(const QString &id, const QString &preset) {
     const int idx = indexById(id.isEmpty() ? m_selectedAudioId : id);
     if (idx < 0)
         return;
     SourceItem &s = m_sources[idx];
-    s.filtersEnabled = true;
-    s.filters = AudioFilterChain::voicePreset();
+    if (preset == QLatin1String("broadcast")) {
+        s.filtersEnabled = true;
+        s.filters = AudioFilterChain::broadcastPreset();
+    } else if (preset == QLatin1String("radio")) {
+        s.filtersEnabled = true;
+        s.filters = AudioFilterChain::radioVoicePreset();
+    } else if (preset == QLatin1String("flat")) {
+        s.filtersEnabled = false;
+        s.filters = AudioFilterChain::flatPreset();
+    } else {
+        s.filtersEnabled = true;
+        s.filters = AudioFilterChain::voicePreset();
+    }
     emitRowChanged(idx, {FiltersEnabledRole, FilterCountRole});
     if (idx == m_selectedIndex)
         emit selectedSourceChanged();
@@ -916,15 +1104,47 @@ bool SceneModel::load() {
     if (!doc.isObject())
         return false;
     const QJsonObject root = doc.object();
-    const QJsonArray arr = root.value("sources").toArray();
-    if (arr.isEmpty())
+
+    QVector<SceneEntry> loadedScenes;
+    const QJsonArray scenesArr = root.value("scenes").toArray();
+    if (!scenesArr.isEmpty()) {
+        for (int i = 0; i < scenesArr.size(); ++i) {
+            if (!scenesArr.at(i).isObject())
+                continue;
+            const QJsonObject scObj = scenesArr.at(i).toObject();
+            SceneEntry entry;
+            entry.id = scObj.value("id").toString();
+            if (entry.id.isEmpty())
+                entry.id = makeUuid();
+            entry.name = scObj.value("name").toString().trimmed();
+            if (entry.name.isEmpty())
+                entry.name = tr("Scene %1").arg(loadedScenes.size() + 1);
+            const QJsonArray srcArr = scObj.value("sources").toArray();
+            for (const QJsonValue &v : srcArr)
+                if (v.isObject())
+                    entry.sources.append(SourceItem::fromJson(v.toObject()));
+            loadedScenes.append(entry);
+        }
+    } else {
+        const QJsonArray arr = root.value("sources").toArray();
+        if (arr.isEmpty())
+            return false;
+        SceneEntry entry;
+        entry.id = makeUuid();
+        entry.name = tr("Scene %1").arg(1);
+        for (const QJsonValue &v : arr)
+            if (v.isObject())
+                entry.sources.append(SourceItem::fromJson(v.toObject()));
+        loadedScenes.append(entry);
+    }
+
+    if (loadedScenes.isEmpty())
         return false;
 
     beginResetModel();
-    m_sources.clear();
-    for (const QJsonValue &v : arr)
-        if (v.isObject())
-            m_sources.append(SourceItem::fromJson(v.toObject()));
+    m_scenes = std::move(loadedScenes);
+    m_activeSceneIndex = std::clamp(root.value("activeSceneIndex").toInt(0), 0, int(m_scenes.size()) - 1);
+    m_sources = m_scenes.at(m_activeSceneIndex).sources;
 
     const QString outDir = root.value("outputDir").toString();
     if (!outDir.isEmpty())
@@ -941,6 +1161,8 @@ bool SceneModel::load() {
     endResetModel();
 
     ensureAudioSelection();
+    emit scenesChanged();
+    emit activeSceneChanged();
     emit countChanged();
     emit selectedIndexChanged();
     emit selectedSourceChanged();
@@ -950,18 +1172,32 @@ bool SceneModel::load() {
 }
 
 bool SceneModel::save() const {
+    syncActiveSceneToStorage();
     QDir().mkpath(m_configDir);
     QJsonArray arr;
     for (const SourceItem &s : m_sources)
         arr.append(s.toJson());
+    QJsonArray scenesArr;
+    for (const SceneEntry &sc : m_scenes) {
+        QJsonArray scSources;
+        for (const SourceItem &s : sc.sources)
+            scSources.append(s.toJson());
+        scenesArr.append(QJsonObject{
+            {"id", sc.id},
+            {"name", sc.name},
+            {"sources", scSources},
+        });
+    }
     const QJsonObject root{
-        {"version", 1},
+        {"version", 2},
         {"outputDir", m_outputDir},
         {"canvasWidth", m_canvasWidth},
         {"canvasHeight", m_canvasHeight},
         {"fps", m_fps},
         {"encoder", m_encoder},
         {"targetLufs", m_targetLufs},
+        {"activeSceneIndex", m_activeSceneIndex},
+        {"scenes", scenesArr},
         {"sources", arr},
     };
     QSaveFile file(m_configPath);

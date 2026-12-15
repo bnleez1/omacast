@@ -29,6 +29,11 @@ Rectangle {
         return qsTr("%1 ms").arg(Math.round(Number(val)).toLocaleString(Qt.locale(), "f", 0))
     }
 
+    function fmtHz(val) {
+        void translator.language
+        return qsTr("%1 Hz").arg(Math.round(Number(val)).toLocaleString(Qt.locale(), "f", 0))
+    }
+
     function fmtRatio(val) {
         void translator.language
         return qsTr("%1:1").arg(Number(val).toLocaleString(Qt.locale(), "f", 1))
@@ -37,15 +42,17 @@ Rectangle {
     function stageEnabled(idx) {
         if (!f)
             return false
-        if (idx === 0) return Boolean(f.gateEnabled)
-        if (idx === 1) return Boolean(f.suppressEnabled)
-        if (idx === 2) return Boolean(f.eqEnabled)
-        if (idx === 3) return Boolean(f.compEnabled)
+        if (idx === 0) return Boolean(f.hpfEnabled)
+        if (idx === 1) return Boolean(f.gateEnabled)
+        if (idx === 2) return Boolean(f.suppressEnabled)
+        if (idx === 3) return Boolean(f.eqEnabled)
+        if (idx === 4) return Boolean(f.compEnabled)
+        if (idx === 5) return Boolean(f.gainEnabled)
         return Boolean(f.limiterEnabled)
     }
 
     function toggleStage(idx, checked) {
-        const keys = ["gateEnabled", "suppressEnabled", "eqEnabled", "compEnabled", "limiterEnabled"]
+        const keys = ["hpfEnabled", "gateEnabled", "suppressEnabled", "eqEnabled", "compEnabled", "gainEnabled", "limiterEnabled"]
         backend.scene.setAudioFilterParam("", keys[idx], checked)
     }
 
@@ -158,11 +165,22 @@ Rectangle {
                 onToggled: backend.scene.setAudioFiltersEnabled("", checked)
             }
 
-            Button {
-                text: qsTr("Reset Voice Preset")
+            ComboBox {
+                id: filterPresetCombo
+                objectName: "filterPresetCombo"
+                Layout.preferredWidth: 196
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
-                onClicked: backend.scene.resetAudioFiltersToVoicePreset("")
+                displayText: qsTr("Presets...")
+                model: [
+                    { label: qsTr("Broadcast Radio (OBS)"), id: "broadcast" },
+                    { label: qsTr("Radio Voice (Full)"), id: "radio" },
+                    { label: qsTr("Default Voice"), id: "voice" },
+                    { label: qsTr("Flat (Off)"), id: "flat" }
+                ]
+                textRole: "label"
+                valueRole: "id"
+                onActivated: backend.scene.applyAudioFilterPreset("", String(currentValue))
             }
 
             Button {
@@ -194,7 +212,7 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 12
 
-            // Left: 5 pipeline stages
+            // Left: 7 broadcast pipeline stages
             ListView {
                 id: stageList
                 Layout.preferredWidth: 218
@@ -203,10 +221,12 @@ Rectangle {
                 spacing: 3
                 currentIndex: drawer.currentStage
                 model: [
+                    qsTr("High-Pass Filter"),
                     qsTr("Noise Gate"),
                     qsTr("Noise Suppression"),
                     qsTr("3-Band Equalizer"),
                     qsTr("Compressor"),
+                    qsTr("Gain"),
                     qsTr("Limiter")
                 ]
 
@@ -260,7 +280,30 @@ Rectangle {
                 Layout.fillHeight: true
                 currentIndex: drawer.currentStage
 
-                // 0: Noise Gate
+                // 0: High-Pass Filter
+                Item {
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
+                        FilterSliderRow {
+                            labelText: qsTr("Cutoff Frequency")
+                            paramKey: "hpfFreqHz"
+                            minValue: 40; maxValue: 200; stepSize: 5
+                            currentValue: Number(drawer.f.hpfFreqHz !== undefined ? drawer.f.hpfFreqHz : 80)
+                            valueText: drawer.fmtHz(currentValue)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Cuts sub-bass desk thumps, HVAC rumble, and plosive mud before EQ and dynamics.")
+                            font.pixelSize: 11
+                            color: theme.colors.muted
+                            wrapMode: Text.WordWrap
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+
+                // 1: Noise Gate
                 Item {
                     Flickable {
                         anchors.fill: parent
@@ -428,7 +471,30 @@ Rectangle {
                     }
                 }
 
-                // 4: Limiter
+                // 5: Gain
+                Item {
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
+                        FilterSliderRow {
+                            labelText: qsTr("Gain")
+                            paramKey: "gainDb"
+                            minValue: -30; maxValue: 30; stepSize: 0.5
+                            currentValue: Number(drawer.f.gainDb !== undefined ? drawer.f.gainDb : 0.0)
+                            valueText: drawer.fmtDb(currentValue)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Clean broadcast make-up gain applied before the lookahead brickwall limiter.")
+                            font.pixelSize: 11
+                            color: theme.colors.muted
+                            wrapMode: Text.WordWrap
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+
+                // 6: Limiter
                 Item {
                     ColumnLayout {
                         anchors.fill: parent

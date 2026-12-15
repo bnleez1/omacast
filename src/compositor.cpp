@@ -70,6 +70,66 @@ QCameraFormat pickBestCameraFormat(const QCameraDevice &dev) {
     return best;
 }
 
+    constexpr double kPi = 3.14159265358979323846;
+
+    QPainterPath buildMaskPath(const QRectF &rect, const QString &maskShape) {
+        QPainterPath path;
+        if (maskShape == QLatin1String("squircle")) {
+            // Superellipse |x/a|^n + |y/b|^n = 1 (n = 4.2) for continuous broadcast curvature.
+            const double cx = rect.center().x();
+            const double cy = rect.center().y();
+            const double rx = rect.width() * 0.5;
+            const double ry = rect.height() * 0.5;
+            constexpr int kSteps = 96;
+            constexpr double kExp = 2.0 / 4.2;
+            for (int i = 0; i <= kSteps; ++i) {
+                const double t = (2.0 * kPi * i) / kSteps;
+                const double ct = std::cos(t);
+                const double st = std::sin(t);
+                const double x = cx + rx * std::copysign(std::pow(std::abs(ct), kExp), ct);
+                const double y = cy + ry * std::copysign(std::pow(std::abs(st), kExp), st);
+                if (i == 0)
+                    path.moveTo(x, y);
+                else
+                    path.lineTo(x, y);
+            }
+            path.closeSubpath();
+        } else if (maskShape == QLatin1String("bevel")) {
+            const double c = std::min(rect.width(), rect.height()) * 0.14;
+            path.moveTo(rect.left() + c, rect.top());
+            path.lineTo(rect.right() - c, rect.top());
+            path.lineTo(rect.right(), rect.top() + c);
+            path.lineTo(rect.right(), rect.bottom() - c);
+            path.lineTo(rect.right() - c, rect.bottom());
+            path.lineTo(rect.left() + c, rect.bottom());
+            path.lineTo(rect.left(), rect.bottom() - c);
+            path.lineTo(rect.left(), rect.top() + c);
+            path.closeSubpath();
+        } else if (maskShape == QLatin1String("rounded")) {
+            const double r = std::min(rect.width(), rect.height()) * 0.16;
+            path.addRoundedRect(rect, r, r);
+        } else if (maskShape == QLatin1String("circle")) {
+            const double d = std::min(rect.width(), rect.height());
+            const QRectF sq(rect.center().x() - d * 0.5, rect.center().y() - d * 0.5, d, d);
+            path.addEllipse(sq);
+        } else if (maskShape == QLatin1String("hexagon")) {
+            const double cx = rect.center().x();
+            const double cy = rect.center().y();
+            const double rx = rect.width() * 0.5;
+            const double ry = rect.height() * 0.5;
+            for (int i = 0; i < 6; ++i) {
+                const double a = (kPi / 3.0) * i - (kPi / 6.0);
+                const QPointF pt(cx + rx * std::cos(a), cy + ry * std::sin(a));
+                if (i == 0)
+                    path.moveTo(pt);
+                else
+                    path.lineTo(pt);
+            }
+            path.closeSubpath();
+        }
+        return path;
+    }
+
 } // namespace
 
 Compositor::Compositor(SceneModel *scene, DeviceManager *devices, WaylandCaptureManager *wayland,
@@ -481,6 +541,11 @@ QImage Compositor::renderNow() {
             }
         }
 
+        const QPainterPath maskPath = buildMaskPath(dest, src.maskShape);
+        const bool hasMask = !maskPath.isEmpty();
+        if (hasMask)
+            painter.setClipPath(maskPath);
+
         if (!frame.isNull()) {
             const int cl = std::min(src.cropLeft, std::max(0, frame.width() - 4));
             const int ct = std::min(src.cropTop, std::max(0, frame.height() - 4));
@@ -492,6 +557,15 @@ QImage Compositor::renderNow() {
             painter.fillRect(dest, QColor(24, 26, 34, 210));
             painter.setPen(QColor(180, 185, 200));
             painter.drawText(dest, Qt::AlignCenter, src.name);
+        }
+
+        if (hasMask) {
+            painter.setClipping(false);
+            QColor rim = m_accent;
+            rim.setAlpha(200);
+            painter.setPen(QPen(rim, std::max(1.5, 2.5 * sx), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(maskPath);
         }
         painter.restore();
     }

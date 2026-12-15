@@ -177,11 +177,19 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+,"; enabled: !addDialog.opened && !quitDialog.opened; onActivated: settingsDialog.open() }
     Shortcut { sequence: "?"; enabled: !addDialog.opened && !settingsDialog.opened && !quitDialog.opened && !win.textInputActive; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; enabled: !addDialog.opened && !settingsDialog.opened && !quitDialog.opened; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut {
-        sequence: "Escape"
+    Shortcut { sequence: "Escape"
         enabled: !addDialog.opened && !settingsDialog.opened && !quitDialog.opened && !help.opened && win.filtersOpen
         onActivated: win.filtersOpen = false
     }
+    Shortcut { sequence: "1"; enabled: !win.typing && backend.scene.sceneCount > 1; onActivated: backend.scene.setActiveSceneIndex(0) }
+    Shortcut { sequence: "2"; enabled: !win.typing && backend.scene.sceneCount > 1; onActivated: backend.scene.setActiveSceneIndex(1) }
+    Shortcut { sequence: "3"; enabled: !win.typing && backend.scene.sceneCount > 2; onActivated: backend.scene.setActiveSceneIndex(2) }
+    Shortcut { sequence: "4"; enabled: !win.typing && backend.scene.sceneCount > 3; onActivated: backend.scene.setActiveSceneIndex(3) }
+    Shortcut { sequence: "5"; enabled: !win.typing && backend.scene.sceneCount > 4; onActivated: backend.scene.setActiveSceneIndex(4) }
+    Shortcut { sequence: "6"; enabled: !win.typing && backend.scene.sceneCount > 5; onActivated: backend.scene.setActiveSceneIndex(5) }
+    Shortcut { sequence: "7"; enabled: !win.typing && backend.scene.sceneCount > 6; onActivated: backend.scene.setActiveSceneIndex(6) }
+    Shortcut { sequence: "8"; enabled: !win.typing && backend.scene.sceneCount > 7; onActivated: backend.scene.setActiveSceneIndex(7) }
+    Shortcut { sequence: "9"; enabled: !win.typing && backend.scene.sceneCount > 8; onActivated: backend.scene.setActiveSceneIndex(8) }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: win.requestQuit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.requestQuit() }
 
@@ -362,6 +370,133 @@ ApplicationWindow {
                         anchors.fill: parent
                         anchors.margins: 10
                         spacing: 8
+
+                        // Scenes selector (OBS Studio-style multi-scene switcher)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Label {
+                                text: qsTr("Scenes")
+                                font.bold: true
+                                font.pixelSize: 13
+                                Layout.fillWidth: true
+                            }
+
+                            CompactButton {
+                                objectName: "duplicateSceneButton"
+                                text: qsTr("Dup")
+                                onClicked: backend.scene.addScene("", true)
+                            }
+
+                            CompactButton {
+                                objectName: "addSceneButton"
+                                text: qsTr("+ Scene")
+                                onClicked: backend.scene.addScene("", false)
+                            }
+                        }
+
+                        ListView {
+                            id: scenesList
+                            objectName: "scenesList"
+                            property int editingIndex: -1
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(108, Math.max(34, backend.scene.sceneCount * 36))
+                            clip: true
+                            spacing: 3
+                            model: backend.scene.scenes
+                            currentIndex: backend.scene.activeSceneIndex
+
+                            delegate: Rectangle {
+                                required property int index
+                                required property var modelData
+                                readonly property bool isActive: index === backend.scene.activeSceneIndex
+                                readonly property bool isEditing: scenesList.editingIndex === index
+
+                                width: scenesList.width
+                                height: 33
+                                radius: Math.min(4, theme.radius)
+                                color: isActive ? theme.colors.selection : "transparent"
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    visible: !isEditing
+                                    onClicked: {
+                                        scenesList.editingIndex = -1
+                                        backend.scene.setActiveSceneIndex(index)
+                                    }
+                                    onDoubleClicked: {
+                                        backend.scene.setActiveSceneIndex(index)
+                                        scenesList.editingIndex = index
+                                    }
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 6
+                                    spacing: 4
+
+                                    Rectangle {
+                                        width: 6
+                                        height: 6
+                                        radius: 3
+                                        color: isActive ? theme.accent : theme.colors.muted
+                                        opacity: isActive ? 1.0 : 0.4
+                                    }
+
+                                    Label {
+                                        visible: !isEditing
+                                        Layout.fillWidth: true
+                                        text: String(modelData.name || "")
+                                        font.pixelSize: 12
+                                        font.bold: isActive
+                                        elide: Text.ElideRight
+                                    }
+
+                                    TextField {
+                                        id: sceneRenameField
+                                        visible: isEditing
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 26
+                                        topPadding: 2
+                                        bottomPadding: 2
+                                        font.pixelSize: 12
+                                        text: String(modelData.name || "")
+                                        onVisibleChanged: {
+                                            if (visible) {
+                                                text = String(modelData.name || "")
+                                                forceActiveFocus()
+                                                selectAll()
+                                            }
+                                        }
+                                        onAccepted: {
+                                            backend.scene.renameScene(index, text)
+                                            scenesList.editingIndex = -1
+                                        }
+                                        Keys.onEscapePressed: scenesList.editingIndex = -1
+                                    }
+
+                                    CompactButton {
+                                        visible: isActive && !isEditing
+                                        text: qsTr("Ren")
+                                        onClicked: scenesList.editingIndex = index
+                                    }
+
+                                    CompactButton {
+                                        visible: isActive && !isEditing && backend.scene.sceneCount > 1
+                                        text: qsTr("Del")
+                                        onClicked: backend.scene.removeScene(index)
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 1
+                            color: theme.colors.selection
+                        }
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -628,11 +763,11 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Camera PiP quick placement + crop controls
+                                // Quick corner snap + video mask for visual layers (except text overlays)
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 6
-                                    visible: win.selType === 2
+                                    visible: Boolean(win.selValid && win.sel.hasVisual && win.selType !== 7)
 
                                     Label {
                                         text: qsTr("PiP Position")
@@ -648,6 +783,39 @@ ApplicationWindow {
                                         CompactButton { Layout.fillWidth: true; text: qsTr("BL"); onClicked: backend.scene.placeCornerPip(win.selIndex, "bottom-left") }
                                         CompactButton { Layout.fillWidth: true; text: qsTr("BR"); onClicked: backend.scene.placeCornerPip(win.selIndex, "bottom-right") }
                                     }
+
+                                    Label {
+                                        text: qsTr("Video Mask")
+                                        font.pixelSize: 11
+                                        color: theme.colors.muted
+                                    }
+
+                                    ComboBox {
+                                        id: maskCombo
+                                        objectName: "maskCombo"
+                                        Layout.fillWidth: true
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        model: [
+                                            { label: qsTr("Squircle (Broadcast)"), id: "squircle" },
+                                            { label: qsTr("Chamfer (Bevel)"), id: "bevel" },
+                                            { label: qsTr("Rounded"), id: "rounded" },
+                                            { label: qsTr("Circle"), id: "circle" },
+                                            { label: qsTr("Hexagon"), id: "hexagon" },
+                                            { label: qsTr("None"), id: "none" }
+                                        ]
+                                        textRole: "label"
+                                        valueRole: "id"
+                                        currentIndex: win.findComboIndex(model, win.selValid ? String(win.sel.maskShape || "none") : "none")
+                                        onActivated: backend.scene.setSourceProperty(win.selIndex, "maskShape", String(currentValue))
+                                    }
+                                }
+
+                                // Camera crop controls
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    visible: win.selType === 2
 
                                     Label {
                                         text: qsTr("Crop Margins (px)")
@@ -1154,7 +1322,8 @@ ApplicationWindow {
                     { keys: "Space", action: qsTr("Start, pause, or resume recording") },
                     { keys: "S", action: qsTr("Stop and save MP4 recording") },
                     { keys: "A", action: qsTr("Add source") },
-                    { keys: "F", action: qsTr("Toggle 5-stage audio filters") },
+                    { keys: "1–9", action: qsTr("Switch scene") },
+                    { keys: "F", action: qsTr("Toggle audio filters") },
                     { keys: "M", action: qsTr("Mute or unmute audio source") },
                     { keys: "V", action: qsTr("Show or hide selected source") },
                     { keys: "L", action: qsTr("Lock or unlock selected visual layer") },
@@ -1162,6 +1331,7 @@ ApplicationWindow {
                     { keys: qsTr("Drag handle"), action: qsTr("Resize, keeping the source's shape") },
                     { keys: qsTr("Shift + drag handle"), action: qsTr("Resize freely") },
                     { keys: qsTr("Alt + drag handle"), action: qsTr("Crop the source") },
+                    { keys: qsTr("Ctrl + drag"), action: qsTr("Disable edge snapping") },
                     { keys: "Ctrl+,", action: qsTr("Open studio settings") },
                     { keys: "?", action: qsTr("Show or hide shortcuts") },
                     { keys: "Q", action: qsTr("Quit") }

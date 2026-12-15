@@ -260,6 +260,143 @@ private slots:
         QCOMPARE(rnOut.size(), size_t(4800) * 2);
     }
 
+    void dspBroadcastAndRadioPresetsWithHpfAndGain() {
+        const AudioFilterChain bc = AudioFilterChain::broadcastPreset();
+        QCOMPARE(bc.enabledStageCount(), 4); // HPF, EQ, Gain, Limiter (RNNoise & Gate & Comp on standby)
+        QCOMPARE(bc.hpfEnabled, true);
+        QCOMPARE(bc.hpfFreqHz, 80.0);
+        QCOMPARE(bc.gateEnabled, false);
+        QCOMPARE(bc.suppressEnabled, false);
+        QCOMPARE(bc.suppressMethod, QString("rnnoise"));
+        QCOMPARE(bc.eqEnabled, true);
+        QCOMPARE(bc.eqLowDb, 0.0);
+        QCOMPARE(bc.eqMidDb, -0.5);
+        QCOMPARE(bc.eqHighDb, 1.0);
+        QCOMPARE(bc.compEnabled, false);
+        QCOMPARE(bc.gainEnabled, true);
+        QCOMPARE(bc.gainDb, 3.0);
+        QCOMPARE(bc.limiterEnabled, true);
+        QCOMPARE(bc.limiterThresholdDb, -1.5);
+        QCOMPARE(bc.limiterReleaseMs, 60.0);
+
+        const AudioFilterChain radio = AudioFilterChain::radioVoicePreset();
+        QCOMPARE(radio.enabledStageCount(), 7);
+        QCOMPARE(radio.suppressMethod, QString("rnnoise"));
+        QCOMPARE(radio.limiterThresholdDb, -1.5);
+
+        // JSON round-trip preserves new HPF and Gain fields.
+        QCOMPARE(AudioFilterChain::fromJson(bc.toJson()), bc);
+        QCOMPARE(AudioFilterChain::fromJson(radio.toJson()), radio);
+
+        // High-Pass Filter (80 Hz) strongly attenuates 25 Hz rumble while passing 1 kHz voice.
+        AudioDspProcessor hpfDsp(2);
+        AudioFilterChain hpfOnly = AudioFilterChain::flatPreset();
+        hpfOnly.hpfEnabled = true;
+        hpfOnly.hpfFreqHz = 80.0;
+        hpfDsp.setChain(hpfOnly);
+
+        const auto rumbleIn = makeStereoSine(25.0, 0.5, 9600);
+        const auto rumbleOut = hpfDsp.process(rumbleIn.data(), 9600);
+        const double rumbleRatio = measureRms(rumbleOut, 4800) / measureRms(rumbleIn, 4800);
+        QVERIFY2(rumbleRatio < 0.2, qPrintable(QString("Expected 25 Hz rumble attenuated <0.2, got %1").arg(rumbleRatio)));
+
+        hpfDsp.reset();
+        const auto voiceIn = makeStereoSine(1000.0, 0.5, 4800);
+        const auto voiceOut = hpfDsp.process(voiceIn.data(), 4800);
+        const double voiceRatio = measureRms(voiceOut, 1440) / measureRms(voiceIn, 1440);
+        QVERIFY2(voiceRatio > 0.95, qPrintable(QString("Expected 1 kHz voice ratio >0.95, got %1").arg(voiceRatio)));
+
+        // Standalone Gain (+6.0 dB) approximately doubles RMS (~1.995x).
+        AudioDspProcessor gainDsp(2);
+        AudioFilterChain gainOnly = AudioFilterChain::flatPreset();
+        gainOnly.gainEnabled = true;
+        gainOnly.gainDb = 6.0;
+        gainDsp.setChain(gainOnly);
+        const auto quietIn = makeStereoSine(440.0, 0.1, 4800);
+        const auto gainedOut = gainDsp.process(quietIn.data(), 4800);
+        const double gainRatio = measureRms(gainedOut, 480) / measureRms(quietIn, 480);
+        QVERIFY2(std::abs(gainRatio - 1.995) < 0.05, qPrintable(QString("Expected ~2.0x gain, got %1").arg(gainRatio)));
+
+        // Broadcast preset clamps 0 dBFS peaks strictly below -1.5 dBFS (~0.8414).
+        AudioDspProcessor bcDsp(2);
+        bcDsp.setChain(bc);
+        const auto hot = makeStereoSine(400.0, 1.0, 9600);
+        AudioMeterReading meter;
+        const auto hotOut = bcDsp.process(hot.data(), 9600, &meter);
+        float maxSample = 0.0f;
+        for (float s : hotOut)
+            maxSample = std::max(maxSample, std::abs(s));
+        QVERIFY2(maxSample <= 0.845f, qPrintable(QString("Expected <=0.845, got %1").arg(maxSample)));
+        QVERIFY(meter.peakDb <= -1.4);
+    }
+
+    void multiSceneAddDuplicateSwitchRenameRemoveAndPersist() {
+        QTemporaryDir dir;
+        {
+            SceneModel scene(dir.path());
+            QCOMPARE(scene.sceneCount(), 1);
+            QCOMPARE(scene.activeSceneIndex(), 0);
+            QCOMPARE(scene.count(), 3);
+            QVERIFY(!scene.removeScene(0)); // cannot remove last scene
+
+            // Apply Broadcast Radio preset to Scene 1's mic.
+            scene.applyAudioFilterPreset(QString(), QStringLiteral("broadcast"));
+            QCOMPARE(scene.sourceAt(0)->filters, AudioFilterChain::broadcastPreset());
+
+            // Add a blank Scene 2 and add a Text Overlay to it.
+            const int s2 = scene.addScene(QString(), false);
+            QCOMPARE(s2, 1);
+            QCOMPARE(scene.sceneCount(), 2);
+            QCOMPARE(scene.activeSceneIndex(), 1);
+            QCOMPARE(scene.count(), 0);
+            scene.addSource(SceneModel::TextOverlay, QStringLiteral("BRB Banner"));
+            QCOMPARE(scene.count(), 1);
+
+            // Switch back to Scene 1 and duplicate it as "Full Cam".
+            scene.setActiveSceneIndex(0);
+            QCOMPARE(scene.count(), 3);
+            const QString origMicId = scene.sourceAt(0)->id;
+            const int s3 = scene.addScene(QStringLiteral("Full Cam"), true);
+            QCOMPARE(s3, 2);
+            QCOMPARE(scene.sceneCount(), 3);
+            QCOMPARE(scene.count(), 3);
+            QVERIFY(scene.sourceAt(0)->id != origMicId);
+            QCOMPARE(scene.sourceAt(0)->filters, AudioFilterChain::broadcastPreset());
+
+            // Rename Scene 2.
+            scene.renameScene(1, QStringLiteral("Intermission"));
+            QCOMPARE(scene.scenesList().at(1).toMap().value("name").toString(), QString("Intermission"));
+        }
+
+        // Reload from disk and verify all 3 scenes, active index, names, and broadcast preset persisted.
+        {
+            SceneModel reloaded(dir.path());
+            QCOMPARE(reloaded.sceneCount(), 3);
+            QCOMPARE(reloaded.activeSceneIndex(), 2);
+            QCOMPARE(reloaded.activeSceneName(), QString("Full Cam"));
+            QCOMPARE(reloaded.sourceAt(0)->filters, AudioFilterChain::broadcastPreset());
+
+            reloaded.setActiveSceneIndex(1);
+            QCOMPARE(reloaded.activeSceneName(), QString("Intermission"));
+            QCOMPARE(reloaded.count(), 1);
+            QCOMPARE(reloaded.sourceAt(0)->name, QString("BRB Banner"));
+
+            // Remove the middle scene and check remaining scenes.
+            QVERIFY(reloaded.removeScene(1));
+            QCOMPARE(reloaded.sceneCount(), 2);
+            QCOMPARE(reloaded.activeSceneName(), QString("Full Cam"));
+        }
+
+        // Legacy v1 studio.json (sources-only) still loads into a single scene cleanly.
+        QTemporaryDir legacyDir;
+        QVERIFY(write(legacyDir.filePath("studio.json"),
+                      R"({"version":1,"sources":[{"id":"m1","type":"microphone","name":"Mic"}]})"));
+        SceneModel legacy(legacyDir.path());
+        QCOMPARE(legacy.sceneCount(), 1);
+        QCOMPARE(legacy.count(), 1);
+        QCOMPARE(legacy.sourceAt(0)->name, QString("Mic"));
+    }
+
     void agentSkillIsBuiltIn() {
         QFile skill(QStringLiteral(":/SKILL.md"));
         QVERIFY(skill.open(QIODevice::ReadOnly));
@@ -332,6 +469,86 @@ private slots:
         QVERIFY(near(r, "x", 0) && near(r, "w", 200));
     }
 
+    void canvasSnapToSidesCornersCenterAndSources() {
+        QJSEngine js;
+        QJSValue mod = js.importModule(":/canvasedit.mjs");
+        QVERIFY2(!mod.isError(), qPrintable(mod.toString()));
+        QJSValue drag = mod.property("drag");
+        const auto run = [&](const QString &state, int mode, double dx, double dy, const QString &opts) {
+            QJSValue r = drag.call({js.evaluate("(" + state + ")"), mode, dx, dy, js.evaluate("(" + opts + ")")});
+            if (r.isError())
+                qWarning() << r.toString();
+            return r;
+        };
+        const auto near = [](const QJSValue &r, const char *key, double want) {
+            return std::abs(r.property(key).toNumber() - want) < 0.01;
+        };
+
+        const QString pip = "{x:200,y:200,w:400,h:225,frameW:1280,frameH:720}";
+
+        // Dragging near top-left corner snaps flush to (0, 0) on both axes.
+        QJSValue r = run(pip, 0, -188, -190, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 0) && near(r, "y", 0));
+        QVERIFY(near(r, "snapX", 0) && near(r, "snapY", 0));
+
+        // Dragging near bottom-right corner snaps right edge to 1920 and bottom edge to 1080.
+        r = run(pip, 0, 1310, 645, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 1520) && near(r, "y", 855));
+        QVERIFY(near(r, "snapX", 1920) && near(r, "snapY", 1080));
+
+        // Dragging near top-right and bottom-left corners snaps flush too.
+        r = run(pip, 0, 1330, -192, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 1520) && near(r, "y", 0));
+        r = run(pip, 0, -192, 665, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 0) && near(r, "y", 855));
+
+        // Dragging near canvas center snaps source center to (960, 540).
+        // Target x = 960 - 200 = 760 (dx = 560), target y = 540 - 112.5 = 427.5 (dy = 227.5).
+        r = run(pip, 0, 552, 236, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 760) && near(r, "y", 427.5));
+        QVERIFY(near(r, "snapX", 960) && near(r, "snapY", 540));
+
+        // Outside the snap threshold, position is untouched and no guides are shown.
+        r = run(pip, 0, -150, -150, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 50) && near(r, "y", 50));
+        QVERIFY(r.property("snapX").isNull() && r.property("snapY").isNull());
+
+        // With snap disabled (Ctrl held), dragging near an edge does not snap.
+        r = run(pip, 0, -195, -195, "{snap:false,snapDist:20}");
+        QVERIFY(near(r, "x", 5) && near(r, "y", 5));
+        QVERIFY(r.property("snapX").isNull() && r.property("snapY").isNull());
+
+        // Snapping against another visible source's right and top edges.
+        r = run(pip, 0, 108, -92, "{snap:true,snapDist:20,others:[{x:100,y:100,w:200,h:150}]}");
+        QVERIFY(near(r, "x", 300) && near(r, "y", 100));
+        QVERIFY(near(r, "snapX", 300) && near(r, "snapY", 100));
+
+        // Free resize snaps dragged edges flush to canvas right/bottom.
+        r = run("{x:1400,y:800,w:500,h:260,frameW:1280,frameH:720}", 4, 10, 12, "{free:true,snap:true,snapDist:20}");
+        QVERIFY(near(r, "w", 520) && near(r, "h", 280));
+        QVERIFY(near(r, "snapX", 1920) && near(r, "snapY", 1080));
+
+        // Aspect-locked right-edge resize snaps right edge to 1920 and keeps 16:9.
+        r = run("{x:1280,y:360,w:600,h:337.5,frameW:1280,frameH:720}", 8, 30, 0, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "x", 1280) && near(r, "w", 640) && near(r, "h", 360));
+        QVERIFY(near(r, "snapX", 1920));
+
+        // Aspect-locked corner resize into the bottom-right corner snaps flush and lights both guides.
+        r = run("{x:1280,y:720,w:600,h:337.5,frameW:1280,frameH:720}", 4, 32, 18, "{snap:true,snapDist:20}");
+        QVERIFY(near(r, "w", 640) && near(r, "h", 360));
+        QVERIFY(near(r, "snapX", 1920) && near(r, "snapY", 1080));
+
+        // SceneModel::otherVisualRects excludes self, hidden layers, and audio-only sources.
+        QTemporaryDir dir;
+        SceneModel scene(dir.path());
+        // Defaults: 0 = Microphone (audio), 1 = Webcam (visual), 2 = Screen Capture (visual).
+        const QVariantList rects = scene.otherVisualRects(1);
+        QCOMPARE(rects.size(), 1);
+        QCOMPARE(rects.first().toMap().value("w").toDouble(), 1920.0);
+        scene.toggleVisible(2);
+        QVERIFY(scene.otherVisualRects(1).isEmpty());
+    }
+
     void autoMonitorSkipsOmacastsOwnMonitor() {
         const QStringList two{"HDMI-A-1", "HDMI-A-2"};
         QCOMPARE(chooseAutoMonitor(two, "HDMI-A-1"), QString("HDMI-A-2"));
@@ -360,9 +577,24 @@ private slots:
         QCOMPARE(scene.sourceAt(0)->filters.enabledStageCount(), 5);
         QCOMPARE(scene.sourceAt(0)->filters.compRatio, 4.0);
         QCOMPARE(scene.sourceAt(1)->type, SourceItem::Type::CameraCapture);
-        QCOMPARE(scene.sourceAt(1)->x, 1440.0);
-        QCOMPARE(scene.sourceAt(1)->y, 740.0);
+        QCOMPARE(scene.sourceAt(1)->x, 1480.0);
+        QCOMPARE(scene.sourceAt(1)->y, 770.0);
+        QCOMPARE(scene.sourceAt(1)->maskShape, QStringLiteral("squircle"));
+        // Flush corner snap buttons (TL/TR/BL/BR) align flush to canvas edges like OBS Studio.
+        scene.placeCornerPip(1, QStringLiteral("top-left"));
+        QCOMPARE(scene.sourceAt(1)->x, 0.0);
+        QCOMPARE(scene.sourceAt(1)->y, 0.0);
+        scene.placeCornerPip(1, QStringLiteral("top-right"));
+        QCOMPARE(scene.sourceAt(1)->x, 1480.0);
+        QCOMPARE(scene.sourceAt(1)->y, 0.0);
+        scene.placeCornerPip(1, QStringLiteral("bottom-left"));
+        QCOMPARE(scene.sourceAt(1)->x, 0.0);
+        QCOMPARE(scene.sourceAt(1)->y, 770.0);
+        scene.placeCornerPip(1, QStringLiteral("bottom-right"));
+        QCOMPARE(scene.sourceAt(1)->x, 1480.0);
+        QCOMPARE(scene.sourceAt(1)->y, 770.0);
         QCOMPARE(scene.sourceAt(2)->type, SourceItem::Type::ScreenCapture);
+        QCOMPARE(scene.sourceAt(2)->maskShape, QStringLiteral("none"));
         QVERIFY(scene.sourceAt(2)->locked);
 
         // Add all 6 extra source types.

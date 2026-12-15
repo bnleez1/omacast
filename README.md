@@ -11,13 +11,16 @@ A single-window screen, webcam, and filtered-microphone recording studio built n
 Omacast opens straight into a ready-to-record `1920×1080` @ `60 FPS` studio scene (and can be snapped back at any time with **Reset Default Studio**):
 
 1. **Screen Capture** (`locked` background layer, `0,0 1920×1080`): Native Wayland capture via `zwlr_screencopy_manager_v1` (with `QScreenCapture` fallback), supporting monitor selection (e.g. `HDMI-A-1`) and screen region picking (`omarchy-capture-region` / `slurp`).
-2. **Webcam PiP** (bottom-right overlay, `1440,740 440×310`, adjustable crop): Auto-selects the system's default camera using smooth `30 FPS` `MJPG`/`NV12` capture with drag, corner-resize, and quick corner-snap buttons.
-3. **Microphone** (48 kHz PipeWire/PulseAudio input): Auto-selects the system's default microphone, preloaded with a real-time 5-stage **voice preset** (tuned on a USB dynamic broadcast mic; adjust it in the Filters drawer):
+2. **Webcam PiP** (flush bottom-right overlay, `1480,770 440×310`, adjustable crop): Auto-selects the system's default camera using smooth `30 FPS` `MJPG`/`NV12` capture with magnetic edge/corner snapping, flush `TL/TR/BL/BR` corner placement, and a default **Broadcast Squircle** vector mask (switchable between Squircle, Chamfer/Bevel, Rounded, Circle, Hexagon, or None).
+3. **Microphone** (48 kHz PipeWire/PulseAudio input): Auto-selects the system's default microphone, with a real-time 7-stage **broadcast DSP chain** and one-click presets (**Broadcast Radio (OBS)**, **Radio Voice (Full)**, **Default Voice**, **Flat**) in the Filters drawer:
+   - **High-Pass Filter**: 2nd-order Butterworth subsonic/rumble cut (`40–200 Hz`, `80 Hz` in broadcast presets)
    - **Noise Gate**: Close `-40.0 dB`, Open `-35.0 dB`, Attack `25 ms`, Hold `200 ms`, Release `150 ms`
    - **Noise Suppression**: `SpeexDSP` (`-30 dB`) or `RNNoise` neural speech denoising
-   - **3-Band Equalizer**: Low `+2.0 dB` (100 Hz), Mid `0.0 dB` (1 kHz), High `0.0 dB` (5 kHz)
+   - **3-Band Equalizer**: Low (`100 Hz`), Mid (`1 kHz`), High (`5 kHz`) — including OBS Broadcast Polish (`0.0 / -0.5 / +1.0 dB`)
    - **Compressor**: Threshold `-18.0 dB`, Ratio `4.0:1`, Attack `6 ms`, Release `60 ms`, Output Gain `+7.0 dB`
-   - **Limiter**: Lookahead brickwall threshold `-6.0 dB`, Release `60 ms`
+   - **Gain**: Clean standalone make-up gain (`-30.0` to `+30.0 dB`, `+3.0 dB` in Broadcast Radio)
+   - **Limiter**: Lookahead brickwall limiter (`-1.5 dB` broadcast / `-6.0 dB` default, Release `60 ms`)
+4. **Multiple Scenes**: Add, duplicate, rename, delete, and switch between scenes live (clicking in the **Scenes** panel or pressing `1`–`9`), just like OBS Studio.
 
 Recordings write crash-safe fragmented MP4 via hardware Intel VA-API (`h264_vaapi`) with automatic software `libx264` fallback, followed by **2-pass EBU R128 loudness normalization** defaulting to **`-14 LUFS`** (`-1.0 dBTP`, `LRA 11`, 48 kHz stereo `320 kbps` AAC; configurable to `-14`, `-16`, `-23 LUFS`, or `Off` in Studio Settings) and `+faststart` remuxing into `~/Videos/omacast-YYYY-MM-DD_HH-MM-SS.mp4`, with **Pause/Resume** and instant **Open** (`omaview`) / **Trim** (`omacut`) actions.
 
@@ -78,7 +81,8 @@ omacast skill install         # Install the agent skill (skills/omacast/SKILL.md
 | `Space` | Start, pause, or resume recording |
 | `S` | Stop and save MP4 recording |
 | `A` | Open Add Source dialog |
-| `F` | Toggle 5-stage Audio Filters drawer |
+| `1`–`9` | Switch active scene |
+| `F` | Toggle 7-stage Audio Filters drawer |
 | `M` | Mute or unmute active audio source |
 | `V` | Show or hide selected source |
 | `L` | Lock or unlock selected visual layer |
@@ -86,6 +90,7 @@ omacast skill install         # Install the agent skill (skills/omacast/SKILL.md
 | Drag handle | Resize, keeping the source's shape |
 | `Shift` + drag handle | Resize freely |
 | `Alt` + drag handle | Crop the source (like OBS Studio) |
+| `Ctrl` + drag | Disable edge/corner snapping (like OBS Studio) |
 | `Ctrl+,` | Open Studio Settings |
 | `?` / `F1` | Show or hide keyboard shortcuts |
 | `Escape` | Close active drawer or popup |
