@@ -101,6 +101,7 @@ Backend::Backend(const QString &configDir, std::unique_ptr<FilePicker> filePicke
 }
 
 Backend::~Backend() {
+    m_scene.save();
     stopLive();
 }
 

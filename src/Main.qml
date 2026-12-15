@@ -63,7 +63,9 @@ ApplicationWindow {
         if (backend.recording || backend.paused) {
             close.accepted = false
             quitDialog.open()
+            return
         }
+        backend.scene.save()
     }
 
     function fmtDb(val) {
@@ -144,8 +146,10 @@ ApplicationWindow {
     function requestQuit() {
         if (backend.recording || backend.paused)
             quitDialog.open()
-        else
+        else {
+            backend.scene.save()
             Qt.quit()
+        }
     }
 
     Shortcut { sequence: "Space"; enabled: !win.typing && !backend.finalizing; onActivated: backend.toggleRecordPause() }
@@ -340,15 +344,18 @@ ApplicationWindow {
 
                     Label {
                         Layout.fillWidth: true
+                        Layout.alignment: Qt.AlignVCenter
                         text: backend.noticeMessage
                         font.pixelSize: 12
                         elide: Text.ElideRight
                     }
 
-                    Button {
+                    CompactButton {
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredHeight: 26
+                        leftPadding: 12
+                        rightPadding: 12
                         text: qsTr("Dismiss")
-                        focusPolicy: Qt.NoFocus
-                        Material.roundedScale: theme.radius
                         onClicked: backend.clearNotice()
                     }
                 }

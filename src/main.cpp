@@ -51,6 +51,7 @@ int main(int argc, char *argv[]) {
         lookConfigDir = std::make_unique<QTemporaryDir>();
 
     Backend backend(lookConfigDir ? lookConfigDir->path() : QString());
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, [&backend]() { backend.scene()->save(); });
     backend.setAccentColor(theme.accent());
     QObject::connect(&theme, &Theme::changed, &backend, [&backend, &theme]() { backend.setAccentColor(theme.accent()); });
 

@@ -397,6 +397,28 @@ private slots:
         QCOMPARE(legacy.sourceAt(0)->name, QString("Mic"));
     }
 
+    void configSavePreservesSymlinkAndCompactsHomePath() {
+        QTemporaryDir repoDir;
+        QTemporaryDir cfgDir;
+        const QString repoFile = repoDir.filePath("studio.json");
+        const QString linkFile = cfgDir.filePath("studio.json");
+        QVERIFY(write(repoFile, R"({"version":2,"outputDir":"~/Videos","activeSceneIndex":0,"scenes":[{"id":"s1","name":"Scene 1","sources":[{"id":"m1","type":"microphone","name":"Mic"}]}]})"));
+        QVERIFY(QFile::link(repoFile, linkFile));
+
+        {
+            SceneModel scene(cfgDir.path());
+            QCOMPARE(scene.outputDir(), QDir::homePath() + QStringLiteral("/Videos"));
+            scene.renameScene(0, QStringLiteral("Office Desk"));
+        }
+
+        // Symlink must remain intact and edits must have been written through to repoFile.
+        QVERIFY(QFileInfo(linkFile).isSymLink());
+        QCOMPARE(QFileInfo(linkFile).symLinkTarget(), repoFile);
+        const QJsonObject saved = readCatalog(repoFile);
+        QCOMPARE(saved.value("outputDir").toString(), QString("~/Videos"));
+        QCOMPARE(saved.value("scenes").toArray().first().toObject().value("name").toString(), QString("Office Desk"));
+    }
+
     void agentSkillIsBuiltIn() {
         QFile skill(QStringLiteral(":/SKILL.md"));
         QVERIFY(skill.open(QIODevice::ReadOnly));

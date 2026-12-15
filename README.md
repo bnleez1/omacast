@@ -61,8 +61,10 @@ Optional: Intel VA-API drivers (`intel-media-driver`) for hardware H.264 encodin
 ```bash
 ./bin/build
 ./bin/test -V
-cmake --install build --prefix ~/.local
+./bin/install
 ```
+
+`./bin/install` builds, installs to `~/.local`, and symlinks `~/.config/omacast/studio.json` to `config/studio.json` in this repo so all scenes, masks, audio filters, and studio settings automatically save on exit and sync cleanly across Home and Office PCs via `git push` / `git pull`.
 
 ## Headless CLI
 

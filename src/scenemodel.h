@@ -225,7 +225,7 @@ public:
     void updateAudioMeters(const QString &id, double levelDb, double peakDb, bool gateOpen);
     int hitTestVisual(double canvasX, double canvasY) const;
     bool load();
-    bool save() const;
+    Q_INVOKABLE bool save() const;
 
     static QString typeLabel(SourceItem::Type type);
 

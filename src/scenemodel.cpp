@@ -214,10 +214,48 @@ QVariantMap SourceItem::toVariantMap() const {
     };
 }
 
+QString defaultConfigDir(const QString &configDir) {
+    if (!configDir.isEmpty())
+        return configDir;
+    const QString envDir = qEnvironmentVariable("OMACAST_CONFIG_DIR").trimmed();
+    if (!envDir.isEmpty())
+        return envDir;
+    return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/omacast");
+}
+
+QString resolveSaveTarget(const QString &path) {
+    const QFileInfo info(path);
+    if (info.isSymLink()) {
+        QString target = info.symLinkTarget();
+        if (QFileInfo(target).isRelative())
+            target = QDir(info.absolutePath()).cleanPath(target);
+        return target;
+    }
+    return path;
+}
+
+QString compactHomePath(const QString &path) {
+    const QString home = QDir::homePath();
+    if (home.isEmpty())
+        return path;
+    if (path == home)
+        return QStringLiteral("~");
+    if (path.startsWith(home + QLatin1Char('/')))
+        return QStringLiteral("~") + path.mid(home.size());
+    return path;
+}
+
+QString expandHomePath(const QString &path) {
+    if (path == QLatin1String("~"))
+        return QDir::homePath();
+    if (path.startsWith(QLatin1String("~/")))
+        return QDir::homePath() + path.mid(1);
+    return path;
+}
+
 SceneModel::SceneModel(const QString &configDir, QObject *parent)
     : QAbstractListModel(parent),
-      m_configDir(configDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/omacast")
-                                      : configDir),
+      m_configDir(defaultConfigDir(configDir)),
       m_configPath(m_configDir + QStringLiteral("/studio.json")),
       m_outputDir(defaultOutputDir()) {
     if (!load())
@@ -1146,7 +1184,7 @@ bool SceneModel::load() {
     m_activeSceneIndex = std::clamp(root.value("activeSceneIndex").toInt(0), 0, int(m_scenes.size()) - 1);
     m_sources = m_scenes.at(m_activeSceneIndex).sources;
 
-    const QString outDir = root.value("outputDir").toString();
+    const QString outDir = expandHomePath(root.value("outputDir").toString());
     if (!outDir.isEmpty())
         m_outputDir = outDir;
     m_canvasWidth = std::clamp(root.value("canvasWidth").toInt(1920), 640, 3840);
@@ -1173,7 +1211,8 @@ bool SceneModel::load() {
 
 bool SceneModel::save() const {
     syncActiveSceneToStorage();
-    QDir().mkpath(m_configDir);
+    const QString targetPath = resolveSaveTarget(m_configPath);
+    QDir().mkpath(QFileInfo(targetPath).absolutePath());
     QJsonArray arr;
     for (const SourceItem &s : m_sources)
         arr.append(s.toJson());
@@ -1190,7 +1229,7 @@ bool SceneModel::save() const {
     }
     const QJsonObject root{
         {"version", 2},
-        {"outputDir", m_outputDir},
+        {"outputDir", compactHomePath(m_outputDir)},
         {"canvasWidth", m_canvasWidth},
         {"canvasHeight", m_canvasHeight},
         {"fps", m_fps},
@@ -1200,7 +1239,7 @@ bool SceneModel::save() const {
         {"scenes", scenesArr},
         {"sources", arr},
     };
-    QSaveFile file(m_configPath);
+    QSaveFile file(targetPath);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         emit const_cast<SceneModel *>(this)->saveFailed(file.errorString());

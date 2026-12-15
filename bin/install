@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+"$root/bin/build"
+cmake --install "$root/build" --prefix "$HOME/.local"
+
+repo_cfg="$root/config/studio.json"
+if [[ -f "$repo_cfg" ]]; then
+  user_cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omacast"
+  user_cfg="$user_cfg_dir/studio.json"
+  mkdir -p "$user_cfg_dir"
+  if [[ -L "$user_cfg" && "$(readlink -f "$user_cfg")" == "$(readlink -f "$repo_cfg")" ]]; then
+    :
+  else
+    if [[ -e "$user_cfg" && ! -L "$user_cfg" ]]; then
+      cp -f "$user_cfg" "$user_cfg.bak"
+      echo "Backed up existing studio.json to $user_cfg.bak"
+    fi
+    ln -sfn "$repo_cfg" "$user_cfg"
+    echo "Linked $user_cfg -> $repo_cfg"
+  fi
+fi
