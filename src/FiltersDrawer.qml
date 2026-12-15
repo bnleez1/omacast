@@ -179,10 +179,9 @@ Rectangle {
             ComboBox {
                 id: filterPresetCombo
                 objectName: "filterPresetCombo"
-                Layout.preferredWidth: 214
+                Layout.preferredWidth: 236
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
-                displayText: qsTr("Presets...")
                 model: [
                     { label: qsTr("Broadcast Radio (OBS)"), id: "broadcast" },
                     { label: qsTr("FM Radio Studio (Full)"), id: "radio" },
@@ -193,6 +192,15 @@ Rectangle {
                 ]
                 textRole: "label"
                 valueRole: "id"
+                currentIndex: {
+                    const pid = drawer.f ? String(drawer.f.preset || "") : ""
+                    for (let i = 0; i < model.length; ++i) {
+                        if (model[i].id === pid)
+                            return i
+                    }
+                    return -1
+                }
+                displayText: currentIndex >= 0 ? currentText : qsTr("Custom")
                 onActivated: backend.scene.applyAudioFilterPreset("", String(currentValue))
             }
 

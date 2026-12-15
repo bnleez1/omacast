@@ -20,6 +20,9 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property bool filtersOpen: false
+    property real sidebarWidth: 310
+    property real mixerHeight: 148
+    property real filtersHeight: 388
     readonly property var sel: backend.scene.selectedSource
     readonly property int selIndex: backend.scene.selectedIndex
     readonly property bool selValid: Boolean(sel && sel.id !== undefined)
@@ -76,6 +79,17 @@ ApplicationWindow {
     function fmtPct(val) {
         void translator.language
         return qsTr("%1%").arg(Math.round(Number(val) * 100).toLocaleString(Qt.locale(), "f", 0))
+    }
+
+    function presetLabel(id) {
+        void translator.language
+        if (id === "broadcast") return qsTr("Broadcast Radio (OBS)")
+        if (id === "radio") return qsTr("FM Radio Studio (Full)")
+        if (id === "podcast") return qsTr("Warm Podcast / Lecture")
+        if (id === "noisy") return qsTr("Noisy Room Rescue")
+        if (id === "voice") return qsTr("Default Voice")
+        if (id === "flat") return qsTr("Flat (Off)")
+        return qsTr("Custom")
     }
 
     function typeTag(t) {
@@ -363,13 +377,16 @@ ApplicationWindow {
 
             // Main Studio Split
             RowLayout {
+                id: mainStudioRow
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
 
                 // Left Sidebar: Sources + Contextual Inspector
                 Rectangle {
-                    Layout.preferredWidth: 310
+                    Layout.preferredWidth: win.sidebarWidth
+                    Layout.minimumWidth: 240
+                    Layout.maximumWidth: 520
                     Layout.fillHeight: true
                     color: theme.colors.lighter_background || theme.background
 
@@ -752,21 +769,63 @@ ApplicationWindow {
                                     color: theme.colors.muted
                                 }
 
-                                // Audio filters shortcut for audio sources
-                                Button {
+                                // Audio preset + filters shortcut for audio sources
+                                ColumnLayout {
                                     Layout.fillWidth: true
+                                    spacing: 6
                                     visible: win.selType === 3 || win.selType === 4
-                                    text: {
-                                        void translator.language
-                                        const count = win.selValid ? Number(win.sel.filterCount) : 0
-                                        return qsTr("Audio Filters (%1 active)").arg(count)
+
+                                    Label {
+                                        text: qsTr("Audio Preset")
+                                        font.pixelSize: 11
+                                        color: theme.colors.muted
                                     }
-                                    focusPolicy: Qt.NoFocus
-                                    Material.roundedScale: theme.radius
-                                    onClicked: {
-                                        if (win.selValid)
-                                            backend.scene.selectAudioSource(String(win.sel.id))
-                                        win.filtersOpen = !win.filtersOpen
+
+                                    ComboBox {
+                                        id: inspectorPresetCombo
+                                        objectName: "inspectorPresetCombo"
+                                        Layout.fillWidth: true
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        model: [
+                                            { label: qsTr("Broadcast Radio (OBS)"), id: "broadcast" },
+                                            { label: qsTr("FM Radio Studio (Full)"), id: "radio" },
+                                            { label: qsTr("Warm Podcast / Lecture"), id: "podcast" },
+                                            { label: qsTr("Noisy Room Rescue"), id: "noisy" },
+                                            { label: qsTr("Default Voice"), id: "voice" },
+                                            { label: qsTr("Flat (Off)"), id: "flat" }
+                                        ]
+                                        textRole: "label"
+                                        valueRole: "id"
+                                        currentIndex: {
+                                            const pid = win.selValid ? String(win.sel.filterPreset || "") : ""
+                                            for (let i = 0; i < model.length; ++i) {
+                                                if (model[i].id === pid)
+                                                    return i
+                                            }
+                                            return -1
+                                        }
+                                        displayText: currentIndex >= 0 ? currentText : qsTr("Custom")
+                                        onActivated: {
+                                            if (win.selValid)
+                                                backend.scene.applyAudioFilterPreset(String(win.sel.id), String(currentValue))
+                                        }
+                                    }
+
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: {
+                                            void translator.language
+                                            const count = win.selValid ? Number(win.sel.filterCount) : 0
+                                            return qsTr("Audio Filters (%1 active)").arg(count)
+                                        }
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        onClicked: {
+                                            if (win.selValid)
+                                                backend.scene.selectAudioSource(String(win.sel.id))
+                                            win.filtersOpen = !win.filtersOpen
+                                        }
                                     }
                                 }
 
@@ -1007,21 +1066,56 @@ ApplicationWindow {
                     }
                 }
 
-                Rectangle {
-                    Layout.preferredWidth: 1
+                // Draggable vertical splitter between Left Sidebar and Right Studio
+                Item {
+                    id: sidebarSplitter
+                    objectName: "sidebarSplitter"
+                    Layout.preferredWidth: 7
                     Layout.fillHeight: true
-                    color: theme.colors.selection
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: (sidebarDrag.containsMouse || sidebarDrag.pressed) ? 2 : 1
+                        color: (sidebarDrag.containsMouse || sidebarDrag.pressed) ? theme.accent : theme.colors.selection
+                    }
+
+                    MouseArea {
+                        id: sidebarDrag
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        preventStealing: true
+                        cursorShape: Qt.SplitHCursor
+                        property real startX: 0
+                        property real startWidth: 310
+                        onPressed: function(mouse) {
+                            startX = mapToItem(mainStudioRow, mouse.x, mouse.y).x
+                            startWidth = win.sidebarWidth
+                        }
+                        onPositionChanged: function(mouse) {
+                            if (!pressed)
+                                return
+                            const curX = mapToItem(mainStudioRow, mouse.x, mouse.y).x
+                            const delta = win.rightToLeft ? (startX - curX) : (curX - startX)
+                            const maxW = Math.max(240, mainStudioRow.width - 420)
+                            win.sidebarWidth = Math.max(240, Math.min(maxW, startWidth + delta))
+                        }
+                        onDoubleClicked: win.sidebarWidth = 310
+                    }
                 }
 
-                // Right Studio: Preview Canvas + Audio Mixer / Filters Drawer
+                // Right Studio: Preview Canvas (top row) + Draggable Splitter + Audio Mixer / Filters Drawer (bottom row)
                 ColumnLayout {
+                    id: rightStudioCol
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 8
+                    spacing: 0
 
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        Layout.minimumHeight: 160
 
                         CanvasStage {
                             anchors.fill: parent
@@ -1031,9 +1125,71 @@ ApplicationWindow {
                         }
                     }
 
+                    // Draggable horizontal splitter between top (Canvas) and bottom (Mixer / Filters) rows
+                    Item {
+                        id: rowSplitter
+                        objectName: "rowSplitter"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 10
+
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            height: (rowDrag.containsMouse || rowDrag.pressed) ? 2 : 1
+                            color: (rowDrag.containsMouse || rowDrag.pressed) ? theme.accent : theme.colors.selection
+                            opacity: (rowDrag.containsMouse || rowDrag.pressed) ? 1.0 : 0.7
+                        }
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 36
+                            height: 3
+                            radius: 1.5
+                            color: (rowDrag.containsMouse || rowDrag.pressed) ? theme.accent : theme.colors.muted
+                            opacity: (rowDrag.containsMouse || rowDrag.pressed) ? 1.0 : 0.45
+                        }
+
+                        MouseArea {
+                            id: rowDrag
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            preventStealing: true
+                            cursorShape: Qt.SplitVCursor
+                            property real startY: 0
+                            property real startHeight: 148
+                            onPressed: function(mouse) {
+                                startY = mapToItem(rightStudioCol, mouse.x, mouse.y).y
+                                startHeight = win.filtersOpen ? win.filtersHeight : win.mixerHeight
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!pressed)
+                                    return
+                                const curY = mapToItem(rightStudioCol, mouse.x, mouse.y).y
+                                const delta = startY - curY
+                                const minH = win.filtersOpen ? 220 : 110
+                                const maxH = Math.max(minH, rightStudioCol.height - 160)
+                                const nextH = Math.max(minH, Math.min(maxH, startHeight + delta))
+                                if (win.filtersOpen)
+                                    win.filtersHeight = nextH
+                                else
+                                    win.mixerHeight = nextH
+                            }
+                            onDoubleClicked: {
+                                if (win.filtersOpen)
+                                    win.filtersHeight = 388
+                                else
+                                    win.mixerHeight = 148
+                            }
+                        }
+                    }
+
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: win.filtersOpen ? 372 : 148
+                        Layout.preferredHeight: win.filtersOpen ? win.filtersHeight : win.mixerHeight
+                        Layout.minimumHeight: win.filtersOpen ? 220 : 110
 
                         StackLayout {
                             anchors.fill: parent
@@ -1063,6 +1219,12 @@ ApplicationWindow {
                                             font.bold: true
                                             font.pixelSize: 13
                                             Layout.fillWidth: true
+                                        }
+
+                                        CompactButton {
+                                            objectName: "presetBadge"
+                                            text: win.presetLabel(backend.scene.selectedFilters ? String(backend.scene.selectedFilters.preset || "") : "")
+                                            onClicked: win.filtersOpen = true
                                         }
 
                                         CompactButton {

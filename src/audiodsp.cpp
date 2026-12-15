@@ -287,6 +287,24 @@ int AudioFilterChain::enabledStageCount() const {
          + (gainEnabled ? 1 : 0) + (limiterEnabled ? 1 : 0);
 }
 
+QString AudioFilterChain::presetId(bool filtersEnabled) const {
+    if (!filtersEnabled && *this == flatPreset())
+        return QStringLiteral("flat");
+    if (filtersEnabled) {
+        if (*this == broadcastPreset())
+            return QStringLiteral("broadcast");
+        if (*this == radioVoicePreset())
+            return QStringLiteral("radio");
+        if (*this == podcastPreset())
+            return QStringLiteral("podcast");
+        if (*this == noisyRoomPreset())
+            return QStringLiteral("noisy");
+        if (*this == voicePreset())
+            return QStringLiteral("voice");
+    }
+    return QStringLiteral("custom");
+}
+
 QJsonObject AudioFilterChain::toJson() const {
     return {
         {"hpfEnabled", hpfEnabled},

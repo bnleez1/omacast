@@ -206,6 +206,7 @@ QVariantMap SourceItem::toVariantMap() const {
         {"bgOpacity", bgColor.alphaF()},
         {"filtersEnabled", filtersEnabled},
         {"filterCount", filtersEnabled ? filters.enabledStageCount() : 0},
+        {"filterPreset", filters.presetId(filtersEnabled)},
         {"levelDb", levelDb},
         {"peakDb", peakDb},
         {"gateOpen", gateOpen},
@@ -389,13 +390,17 @@ QVariantMap SceneModel::selectedSource() const {
 
 QVariantMap SceneModel::selectedFilters() const {
     const int idx = indexById(m_selectedAudioId);
-    if (idx < 0)
-        return AudioFilterChain::voicePreset().toVariantMap();
+    if (idx < 0) {
+        QVariantMap fallback = AudioFilterChain::voicePreset().toVariantMap();
+        fallback.insert(QStringLiteral("preset"), QStringLiteral("voice"));
+        return fallback;
+    }
     const SourceItem &s = m_sources.at(idx);
     QVariantMap m = s.filters.toVariantMap();
     m.insert(QStringLiteral("sourceId"), s.id);
     m.insert(QStringLiteral("sourceName"), s.name);
     m.insert(QStringLiteral("filtersEnabled"), s.filtersEnabled);
+    m.insert(QStringLiteral("preset"), s.filters.presetId(s.filtersEnabled));
     return m;
 }
 

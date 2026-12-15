@@ -401,6 +401,13 @@ private slots:
             // Apply Broadcast Radio preset to Scene 1's mic.
             scene.applyAudioFilterPreset(QString(), QStringLiteral("broadcast"));
             QCOMPARE(scene.sourceAt(0)->filters, AudioFilterChain::broadcastPreset());
+            QCOMPARE(scene.selectedFilters().value("preset").toString(), QString("broadcast"));
+
+            // Tweaking a slider switches preset detection to "custom", then switching to "radio" persists.
+            scene.setAudioFilterParam(QString(), QStringLiteral("gainDb"), 4.5);
+            QCOMPARE(scene.selectedFilters().value("preset").toString(), QString("custom"));
+            scene.applyAudioFilterPreset(QString(), QStringLiteral("broadcast"));
+            QCOMPARE(scene.selectedFilters().value("preset").toString(), QString("broadcast"));
 
             // Add a blank Scene 2 and add a Text Overlay to it.
             const int s2 = scene.addScene(QString(), false);
@@ -434,6 +441,7 @@ private slots:
             QCOMPARE(reloaded.activeSceneIndex(), 2);
             QCOMPARE(reloaded.activeSceneName(), QString("Full Cam"));
             QCOMPARE(reloaded.sourceAt(0)->filters, AudioFilterChain::broadcastPreset());
+            QCOMPARE(reloaded.selectedFilters().value("preset").toString(), QString("broadcast"));
 
             reloaded.setActiveSceneIndex(1);
             QCOMPARE(reloaded.activeSceneName(), QString("Intermission"));

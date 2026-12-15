@@ -78,6 +78,7 @@ struct AudioFilterChain {
     static AudioFilterChain flatPreset();
 
     int enabledStageCount() const;
+    QString presetId(bool filtersEnabled = true) const;
     QJsonObject toJson() const;
     static AudioFilterChain fromJson(const QJsonObject &obj);
     QVariantMap toVariantMap() const;
