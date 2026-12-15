@@ -280,13 +280,72 @@ private slots:
         QCOMPARE(bc.limiterReleaseMs, 60.0);
 
         const AudioFilterChain radio = AudioFilterChain::radioVoicePreset();
-        QCOMPARE(radio.enabledStageCount(), 7);
+        QCOMPARE(radio.enabledStageCount(), 9); // HPF, Expander, RNNoise, EQ, De-Esser, Comp, Exciter, Gain, Limiter
+        QVERIFY(radio.expanderEnabled && radio.deesserEnabled && radio.exciterEnabled && !radio.gateEnabled);
         QCOMPARE(radio.suppressMethod, QString("rnnoise"));
         QCOMPARE(radio.limiterThresholdDb, -1.5);
 
-        // JSON round-trip preserves new HPF and Gain fields.
+        const AudioFilterChain podcast = AudioFilterChain::podcastPreset();
+        QCOMPARE(podcast.enabledStageCount(), 9);
+        const AudioFilterChain noisy = AudioFilterChain::noisyRoomPreset();
+        QCOMPARE(noisy.enabledStageCount(), 9);
+        QVERIFY(noisy.gateEnabled && noisy.expanderEnabled && noisy.deesserEnabled);
+
+        // JSON round-trip preserves all 10-stage broadcast fields.
         QCOMPARE(AudioFilterChain::fromJson(bc.toJson()), bc);
         QCOMPARE(AudioFilterChain::fromJson(radio.toJson()), radio);
+        QCOMPARE(AudioFilterChain::fromJson(podcast.toJson()), podcast);
+        QCOMPARE(AudioFilterChain::fromJson(noisy.toJson()), noisy);
+
+        // Downward Expander gently attenuates -48 dBFS room noise without hard-muting it, while passing -18 dBFS speech.
+        AudioDspProcessor expDsp(2);
+        AudioFilterChain expOnly = AudioFilterChain::flatPreset();
+        expOnly.expanderEnabled = true;
+        expOnly.expanderThresholdDb = -35.0;
+        expOnly.expanderRatio = 2.5;
+        expOnly.expanderRangeDb = -16.0;
+        expDsp.setChain(expOnly);
+        const auto roomNoise = makeStereoSine(300.0, 0.004, 9600); // ~ -48 dBFS
+        const auto expNoiseOut = expDsp.process(roomNoise.data(), 9600);
+        const double expNoiseRatio = measureRms(expNoiseOut, 4800) / measureRms(roomNoise, 4800);
+        QVERIFY2(expNoiseRatio < 0.5 && expNoiseRatio > 0.1,
+                 qPrintable(QString("Expected gentle expansion (0.1..0.5), got %1").arg(expNoiseRatio)));
+
+        expDsp.reset();
+        const auto expSpeech = makeStereoSine(300.0, 0.125, 4800); // ~ -18 dBFS
+        const auto expSpeechOut = expDsp.process(expSpeech.data(), 4800);
+        const double expSpeechRatio = measureRms(expSpeechOut, 1440) / measureRms(expSpeech, 1440);
+        QVERIFY2(expSpeechRatio > 0.95, qPrintable(QString("Expected speech unattenuated >0.95, got %1").arg(expSpeechRatio)));
+
+        // Split-Band De-Esser attenuates harsh 6.5 kHz sibilance while leaving 400 Hz vocal body untouched.
+        AudioDspProcessor deessDsp(2);
+        AudioFilterChain deessOnly = AudioFilterChain::flatPreset();
+        deessOnly.deesserEnabled = true;
+        deessOnly.deesserFreqHz = 6500.0;
+        deessOnly.deesserThresholdDb = -30.0;
+        deessOnly.deesserAmountDb = 10.0;
+        deessDsp.setChain(deessOnly);
+        const auto sibIn = makeStereoSine(6500.0, 0.4, 4800);
+        const auto sibOut = deessDsp.process(sibIn.data(), 4800);
+        const double sibRatio = measureRms(sibOut, 1440) / measureRms(sibIn, 1440);
+        QVERIFY2(sibRatio < 0.7, qPrintable(QString("Expected 6.5 kHz sibilance attenuated <0.7, got %1").arg(sibRatio)));
+
+        deessDsp.reset();
+        const auto bodyIn = makeStereoSine(400.0, 0.4, 4800);
+        const auto bodyOut = deessDsp.process(bodyIn.data(), 4800);
+        const double bodyRatio = measureRms(bodyOut, 1440) / measureRms(bodyIn, 1440);
+        QVERIFY2(bodyRatio > 0.98, qPrintable(QString("Expected 400 Hz body untouched >0.98, got %1").arg(bodyRatio)));
+
+        // Broadcast Exciter adds audible harmonic richness to low/high bands cleanly without blowing up.
+        AudioDspProcessor excDsp(2);
+        AudioFilterChain excOnly = AudioFilterChain::flatPreset();
+        excOnly.exciterEnabled = true;
+        excOnly.exciterWarmth = 40.0;
+        excOnly.exciterAir = 30.0;
+        excDsp.setChain(excOnly);
+        const auto bassIn = makeStereoSine(100.0, 0.25, 4800);
+        const auto bassOut = excDsp.process(bassIn.data(), 4800);
+        QVERIFY(measureRms(bassOut, 1440) > measureRms(bassIn, 1440));
 
         // High-Pass Filter (80 Hz) strongly attenuates 25 Hz rumble while passing 1 kHz voice.
         AudioDspProcessor hpfDsp(2);

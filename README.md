@@ -12,12 +12,15 @@ Omacast opens straight into a ready-to-record `1920×1080` @ `60 FPS` studio sce
 
 1. **Screen Capture** (`locked` background layer, `0,0 1920×1080`): Native Wayland capture via `zwlr_screencopy_manager_v1` (with `QScreenCapture` fallback), supporting monitor selection (e.g. `HDMI-A-1`) and screen region picking (`omarchy-capture-region` / `slurp`).
 2. **Webcam PiP** (flush bottom-right overlay, `1480,770 440×310`, adjustable crop): Auto-selects the system's default camera using smooth `30 FPS` `MJPG`/`NV12` capture with magnetic edge/corner snapping, flush `TL/TR/BL/BR` corner placement, and a default **Broadcast Squircle** vector mask (switchable between Squircle, Chamfer/Bevel, Rounded, Circle, Hexagon, or None).
-3. **Microphone** (48 kHz PipeWire/PulseAudio input): Auto-selects the system's default microphone, with a real-time 7-stage **broadcast DSP chain** and one-click presets (**Broadcast Radio (OBS)**, **Radio Voice (Full)**, **Default Voice**, **Flat**) in the Filters drawer:
+3. **Microphone** (48 kHz PipeWire/PulseAudio input): Auto-selects the system's default microphone, with a real-time 10-stage **broadcast DSP chain** and one-click presets (**Broadcast Radio (OBS)**, **FM Radio Studio (Full)**, **Warm Podcast / Lecture**, **Noisy Room Rescue**, **Default Voice**, **Flat**) in the Filters drawer:
    - **High-Pass Filter**: 2nd-order Butterworth subsonic/rumble cut (`40–200 Hz`, `80 Hz` in broadcast presets)
+   - **Downward Expander**: Natural background-noise attenuation between phrases (`-38 dB`, `2.5:1`, `-16 dB` max reduction)
    - **Noise Gate**: Close `-40.0 dB`, Open `-35.0 dB`, Attack `25 ms`, Hold `200 ms`, Release `150 ms`
    - **Noise Suppression**: `SpeexDSP` (`-30 dB`) or `RNNoise` neural speech denoising
    - **3-Band Equalizer**: Low (`100 Hz`), Mid (`1 kHz`), High (`5 kHz`) — including OBS Broadcast Polish (`0.0 / -0.5 / +1.0 dB`)
+   - **De-Esser**: Split-band dynamic sibilance control (`4–10 kHz`, default `6.5 kHz`)
    - **Compressor**: Threshold `-18.0 dB`, Ratio `4.0:1`, Attack `6 ms`, Release `60 ms`, Output Gain `+7.0 dB`
+   - **Broadcast Exciter**: APHEX-style low-end **Warmth** and upper-air **Presence** harmonic enhancer
    - **Gain**: Clean standalone make-up gain (`-30.0` to `+30.0 dB`, `+3.0 dB` in Broadcast Radio)
    - **Limiter**: Lookahead brickwall limiter (`-1.5 dB` broadcast / `-6.0 dB` default, Release `60 ms`)
 4. **Multiple Scenes**: Add, duplicate, rename, delete, and switch between scenes live (clicking in the **Scenes** panel or pressing `1`–`9`), just like OBS Studio.
@@ -84,7 +87,7 @@ omacast skill install         # Install the agent skill (skills/omacast/SKILL.md
 | `S` | Stop and save MP4 recording |
 | `A` | Open Add Source dialog |
 | `1`–`9` | Switch active scene |
-| `F` | Toggle 7-stage Audio Filters drawer |
+| `F` | Toggle 10-stage Audio Filters drawer |
 | `M` | Mute or unmute active audio source |
 | `V` | Show or hide selected source |
 | `L` | Lock or unlock selected visual layer |

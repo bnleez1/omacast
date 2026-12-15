@@ -32,6 +32,13 @@ AudioFilterChain AudioFilterChain::voicePreset() {
     chain.hpfEnabled = false;
     chain.hpfFreqHz = 80.0;
 
+    chain.expanderEnabled = false;
+    chain.expanderThresholdDb = -38.0;
+    chain.expanderRatio = 2.5;
+    chain.expanderRangeDb = -16.0;
+    chain.expanderAttackMs = 10.0;
+    chain.expanderReleaseMs = 140.0;
+
     chain.gateEnabled = true;
     chain.gateCloseDb = -40.0;
     chain.gateOpenDb = -35.0;
@@ -48,12 +55,21 @@ AudioFilterChain AudioFilterChain::voicePreset() {
     chain.eqMidDb = 0.0;
     chain.eqHighDb = 0.0;
 
+    chain.deesserEnabled = false;
+    chain.deesserFreqHz = 6500.0;
+    chain.deesserThresholdDb = -26.0;
+    chain.deesserAmountDb = 8.0;
+
     chain.compEnabled = true;
     chain.compThresholdDb = -18.0;
     chain.compRatio = 4.0;
     chain.compAttackMs = 6.0;
     chain.compReleaseMs = 60.0;
     chain.compOutputGainDb = 7.0;
+
+    chain.exciterEnabled = false;
+    chain.exciterWarmth = 25.0;
+    chain.exciterAir = 20.0;
 
     chain.gainEnabled = false;
     chain.gainDb = 0.0;
@@ -69,6 +85,7 @@ AudioFilterChain AudioFilterChain::broadcastPreset() {
     chain.hpfEnabled = true;
     chain.hpfFreqHz = 80.0;
 
+    chain.expanderEnabled = false;
     chain.gateEnabled = false;
 
     chain.suppressEnabled = false;
@@ -79,8 +96,17 @@ AudioFilterChain AudioFilterChain::broadcastPreset() {
     chain.eqMidDb = -0.5;
     chain.eqHighDb = 1.0;
 
+    chain.deesserEnabled = false;
+    chain.deesserFreqHz = 6500.0;
+    chain.deesserThresholdDb = -24.0;
+    chain.deesserAmountDb = 6.0;
+
     chain.compEnabled = false;
     chain.compOutputGainDb = 0.0;
+
+    chain.exciterEnabled = false;
+    chain.exciterWarmth = 18.0;
+    chain.exciterAir = 15.0;
 
     chain.gainEnabled = true;
     chain.gainDb = 3.0;
@@ -96,12 +122,14 @@ AudioFilterChain AudioFilterChain::radioVoicePreset() {
     chain.hpfEnabled = true;
     chain.hpfFreqHz = 80.0;
 
-    chain.gateEnabled = true;
-    chain.gateCloseDb = -42.0;
-    chain.gateOpenDb = -36.0;
-    chain.gateAttackMs = 20.0;
-    chain.gateHoldMs = 200.0;
-    chain.gateReleaseMs = 150.0;
+    chain.expanderEnabled = true;
+    chain.expanderThresholdDb = -38.0;
+    chain.expanderRatio = 2.5;
+    chain.expanderRangeDb = -16.0;
+    chain.expanderAttackMs = 10.0;
+    chain.expanderReleaseMs = 140.0;
+
+    chain.gateEnabled = false; // Expander handles room noise more naturally than a hard gate
 
     chain.suppressEnabled = true;
     chain.suppressMethod = QStringLiteral("rnnoise");
@@ -111,12 +139,120 @@ AudioFilterChain AudioFilterChain::radioVoicePreset() {
     chain.eqMidDb = -1.5;
     chain.eqHighDb = 2.0;
 
+    chain.deesserEnabled = true;
+    chain.deesserFreqHz = 6500.0;
+    chain.deesserThresholdDb = -26.0;
+    chain.deesserAmountDb = 8.0;
+
     chain.compEnabled = true;
     chain.compThresholdDb = -18.0;
     chain.compRatio = 3.5;
     chain.compAttackMs = 8.0;
     chain.compReleaseMs = 80.0;
     chain.compOutputGainDb = 5.0;
+
+    chain.exciterEnabled = true;
+    chain.exciterWarmth = 30.0;
+    chain.exciterAir = 22.0;
+
+    chain.gainEnabled = true;
+    chain.gainDb = 2.0;
+
+    chain.limiterEnabled = true;
+    chain.limiterThresholdDb = -1.5;
+    chain.limiterReleaseMs = 60.0;
+    return chain;
+}
+
+AudioFilterChain AudioFilterChain::podcastPreset() {
+    AudioFilterChain chain = voicePreset();
+    chain.hpfEnabled = true;
+    chain.hpfFreqHz = 75.0;
+
+    chain.expanderEnabled = true;
+    chain.expanderThresholdDb = -40.0;
+    chain.expanderRatio = 2.0;
+    chain.expanderRangeDb = -12.0;
+    chain.expanderAttackMs = 12.0;
+    chain.expanderReleaseMs = 160.0;
+
+    chain.gateEnabled = false;
+
+    chain.suppressEnabled = true;
+    chain.suppressMethod = QStringLiteral("rnnoise");
+
+    chain.eqEnabled = true;
+    chain.eqLowDb = 1.5;
+    chain.eqMidDb = -1.0;
+    chain.eqHighDb = 1.0;
+
+    chain.deesserEnabled = true;
+    chain.deesserFreqHz = 6500.0;
+    chain.deesserThresholdDb = -25.0;
+    chain.deesserAmountDb = 6.0;
+
+    chain.compEnabled = true;
+    chain.compThresholdDb = -20.0;
+    chain.compRatio = 2.5;
+    chain.compAttackMs = 12.0;
+    chain.compReleaseMs = 100.0;
+    chain.compOutputGainDb = 4.0;
+
+    chain.exciterEnabled = true;
+    chain.exciterWarmth = 20.0;
+    chain.exciterAir = 12.0;
+
+    chain.gainEnabled = true;
+    chain.gainDb = 1.5;
+
+    chain.limiterEnabled = true;
+    chain.limiterThresholdDb = -1.5;
+    chain.limiterReleaseMs = 60.0;
+    return chain;
+}
+
+AudioFilterChain AudioFilterChain::noisyRoomPreset() {
+    AudioFilterChain chain = voicePreset();
+    chain.hpfEnabled = true;
+    chain.hpfFreqHz = 100.0;
+
+    chain.expanderEnabled = true;
+    chain.expanderThresholdDb = -34.0;
+    chain.expanderRatio = 3.5;
+    chain.expanderRangeDb = -24.0;
+    chain.expanderAttackMs = 8.0;
+    chain.expanderReleaseMs = 120.0;
+
+    chain.gateEnabled = true;
+    chain.gateCloseDb = -38.0;
+    chain.gateOpenDb = -32.0;
+    chain.gateAttackMs = 15.0;
+    chain.gateHoldMs = 180.0;
+    chain.gateReleaseMs = 120.0;
+
+    chain.suppressEnabled = true;
+    chain.suppressMethod = QStringLiteral("rnnoise");
+
+    chain.eqEnabled = true;
+    chain.eqLowDb = 1.0;
+    chain.eqMidDb = -1.0;
+    chain.eqHighDb = 1.5;
+
+    chain.deesserEnabled = true;
+    chain.deesserFreqHz = 6500.0;
+    chain.deesserThresholdDb = -24.0;
+    chain.deesserAmountDb = 7.0;
+
+    chain.compEnabled = true;
+    chain.compThresholdDb = -18.0;
+    chain.compRatio = 3.5;
+    chain.compAttackMs = 8.0;
+    chain.compReleaseMs = 80.0;
+    chain.compOutputGainDb = 5.0;
+
+    chain.exciterEnabled = false;
+    chain.exciterWarmth = 15.0;
+    chain.exciterAir = 10.0;
 
     chain.gainEnabled = true;
     chain.gainDb = 2.0;
@@ -130,12 +266,15 @@ AudioFilterChain AudioFilterChain::radioVoicePreset() {
 AudioFilterChain AudioFilterChain::flatPreset() {
     AudioFilterChain chain = voicePreset();
     chain.hpfEnabled = false;
+    chain.expanderEnabled = false;
     chain.gateEnabled = false;
     chain.suppressEnabled = false;
     chain.eqEnabled = false;
     chain.eqLowDb = 0.0;
+    chain.deesserEnabled = false;
     chain.compEnabled = false;
     chain.compOutputGainDb = 0.0;
+    chain.exciterEnabled = false;
     chain.gainEnabled = false;
     chain.gainDb = 0.0;
     chain.limiterEnabled = false;
@@ -143,14 +282,21 @@ AudioFilterChain AudioFilterChain::flatPreset() {
 }
 
 int AudioFilterChain::enabledStageCount() const {
-    return (hpfEnabled ? 1 : 0) + (gateEnabled ? 1 : 0) + (suppressEnabled ? 1 : 0) + (eqEnabled ? 1 : 0)
-         + (compEnabled ? 1 : 0) + (gainEnabled ? 1 : 0) + (limiterEnabled ? 1 : 0);
+    return (hpfEnabled ? 1 : 0) + (expanderEnabled ? 1 : 0) + (gateEnabled ? 1 : 0) + (suppressEnabled ? 1 : 0)
+         + (eqEnabled ? 1 : 0) + (deesserEnabled ? 1 : 0) + (compEnabled ? 1 : 0) + (exciterEnabled ? 1 : 0)
+         + (gainEnabled ? 1 : 0) + (limiterEnabled ? 1 : 0);
 }
 
 QJsonObject AudioFilterChain::toJson() const {
     return {
         {"hpfEnabled", hpfEnabled},
         {"hpfFreqHz", hpfFreqHz},
+        {"expanderEnabled", expanderEnabled},
+        {"expanderThresholdDb", expanderThresholdDb},
+        {"expanderRatio", expanderRatio},
+        {"expanderRangeDb", expanderRangeDb},
+        {"expanderAttackMs", expanderAttackMs},
+        {"expanderReleaseMs", expanderReleaseMs},
         {"gateEnabled", gateEnabled},
         {"gateCloseDb", gateCloseDb},
         {"gateOpenDb", gateOpenDb},
@@ -164,12 +310,19 @@ QJsonObject AudioFilterChain::toJson() const {
         {"eqLowDb", eqLowDb},
         {"eqMidDb", eqMidDb},
         {"eqHighDb", eqHighDb},
+        {"deesserEnabled", deesserEnabled},
+        {"deesserFreqHz", deesserFreqHz},
+        {"deesserThresholdDb", deesserThresholdDb},
+        {"deesserAmountDb", deesserAmountDb},
         {"compEnabled", compEnabled},
         {"compThresholdDb", compThresholdDb},
         {"compRatio", compRatio},
         {"compAttackMs", compAttackMs},
         {"compReleaseMs", compReleaseMs},
         {"compOutputGainDb", compOutputGainDb},
+        {"exciterEnabled", exciterEnabled},
+        {"exciterWarmth", exciterWarmth},
+        {"exciterAir", exciterAir},
         {"gainEnabled", gainEnabled},
         {"gainDb", gainDb},
         {"limiterEnabled", limiterEnabled},
@@ -182,6 +335,13 @@ AudioFilterChain AudioFilterChain::fromJson(const QJsonObject &obj) {
     AudioFilterChain c = voicePreset();
     c.hpfEnabled = obj.value("hpfEnabled").toBool(c.hpfEnabled);
     c.hpfFreqHz = std::clamp(obj.value("hpfFreqHz").toDouble(c.hpfFreqHz), 40.0, 200.0);
+
+    c.expanderEnabled = obj.value("expanderEnabled").toBool(c.expanderEnabled);
+    c.expanderThresholdDb = std::clamp(obj.value("expanderThresholdDb").toDouble(c.expanderThresholdDb), -70.0, 0.0);
+    c.expanderRatio = std::clamp(obj.value("expanderRatio").toDouble(c.expanderRatio), 1.2, 8.0);
+    c.expanderRangeDb = std::clamp(obj.value("expanderRangeDb").toDouble(c.expanderRangeDb), -40.0, 0.0);
+    c.expanderAttackMs = std::clamp(obj.value("expanderAttackMs").toDouble(c.expanderAttackMs), 1.0, 200.0);
+    c.expanderReleaseMs = std::clamp(obj.value("expanderReleaseMs").toDouble(c.expanderReleaseMs), 20.0, 1000.0);
 
     c.gateEnabled = obj.value("gateEnabled").toBool(c.gateEnabled);
     c.gateCloseDb = std::clamp(obj.value("gateCloseDb").toDouble(c.gateCloseDb), -96.0, 0.0);
@@ -200,12 +360,21 @@ AudioFilterChain AudioFilterChain::fromJson(const QJsonObject &obj) {
     c.eqMidDb = std::clamp(obj.value("eqMidDb").toDouble(c.eqMidDb), -20.0, 20.0);
     c.eqHighDb = std::clamp(obj.value("eqHighDb").toDouble(c.eqHighDb), -20.0, 20.0);
 
+    c.deesserEnabled = obj.value("deesserEnabled").toBool(c.deesserEnabled);
+    c.deesserFreqHz = std::clamp(obj.value("deesserFreqHz").toDouble(c.deesserFreqHz), 4000.0, 10000.0);
+    c.deesserThresholdDb = std::clamp(obj.value("deesserThresholdDb").toDouble(c.deesserThresholdDb), -50.0, 0.0);
+    c.deesserAmountDb = std::clamp(obj.value("deesserAmountDb").toDouble(c.deesserAmountDb), 0.0, 18.0);
+
     c.compEnabled = obj.value("compEnabled").toBool(c.compEnabled);
     c.compThresholdDb = std::clamp(obj.value("compThresholdDb").toDouble(c.compThresholdDb), -60.0, 0.0);
     c.compRatio = std::clamp(obj.value("compRatio").toDouble(c.compRatio), 1.0, 32.0);
     c.compAttackMs = std::clamp(obj.value("compAttackMs").toDouble(c.compAttackMs), 1.0, 500.0);
     c.compReleaseMs = std::clamp(obj.value("compReleaseMs").toDouble(c.compReleaseMs), 1.0, 1000.0);
     c.compOutputGainDb = std::clamp(obj.value("compOutputGainDb").toDouble(c.compOutputGainDb), -32.0, 32.0);
+
+    c.exciterEnabled = obj.value("exciterEnabled").toBool(c.exciterEnabled);
+    c.exciterWarmth = std::clamp(obj.value("exciterWarmth").toDouble(c.exciterWarmth), 0.0, 100.0);
+    c.exciterAir = std::clamp(obj.value("exciterAir").toDouble(c.exciterAir), 0.0, 100.0);
 
     c.gainEnabled = obj.value("gainEnabled").toBool(c.gainEnabled);
     c.gainDb = std::clamp(obj.value("gainDb").toDouble(c.gainDb), -30.0, 30.0);
@@ -230,6 +399,12 @@ AudioFilterChain AudioFilterChain::fromVariantMap(const QVariantMap &map, const 
 bool AudioFilterChain::operator==(const AudioFilterChain &other) const {
     return hpfEnabled == other.hpfEnabled
         && qFuzzyCompare(hpfFreqHz + 1.0, other.hpfFreqHz + 1.0)
+        && expanderEnabled == other.expanderEnabled
+        && qFuzzyCompare(expanderThresholdDb + 100.0, other.expanderThresholdDb + 100.0)
+        && qFuzzyCompare(expanderRatio + 1.0, other.expanderRatio + 1.0)
+        && qFuzzyCompare(expanderRangeDb + 100.0, other.expanderRangeDb + 100.0)
+        && qFuzzyCompare(expanderAttackMs + 1.0, other.expanderAttackMs + 1.0)
+        && qFuzzyCompare(expanderReleaseMs + 1.0, other.expanderReleaseMs + 1.0)
         && gateEnabled == other.gateEnabled
         && qFuzzyCompare(gateCloseDb + 100.0, other.gateCloseDb + 100.0)
         && qFuzzyCompare(gateOpenDb + 100.0, other.gateOpenDb + 100.0)
@@ -243,12 +418,19 @@ bool AudioFilterChain::operator==(const AudioFilterChain &other) const {
         && qFuzzyCompare(eqLowDb + 100.0, other.eqLowDb + 100.0)
         && qFuzzyCompare(eqMidDb + 100.0, other.eqMidDb + 100.0)
         && qFuzzyCompare(eqHighDb + 100.0, other.eqHighDb + 100.0)
+        && deesserEnabled == other.deesserEnabled
+        && qFuzzyCompare(deesserFreqHz + 1.0, other.deesserFreqHz + 1.0)
+        && qFuzzyCompare(deesserThresholdDb + 100.0, other.deesserThresholdDb + 100.0)
+        && qFuzzyCompare(deesserAmountDb + 1.0, other.deesserAmountDb + 1.0)
         && compEnabled == other.compEnabled
         && qFuzzyCompare(compThresholdDb + 100.0, other.compThresholdDb + 100.0)
         && qFuzzyCompare(compRatio + 1.0, other.compRatio + 1.0)
         && qFuzzyCompare(compAttackMs + 1.0, other.compAttackMs + 1.0)
         && qFuzzyCompare(compReleaseMs + 1.0, other.compReleaseMs + 1.0)
         && qFuzzyCompare(compOutputGainDb + 100.0, other.compOutputGainDb + 100.0)
+        && exciterEnabled == other.exciterEnabled
+        && qFuzzyCompare(exciterWarmth + 1.0, other.exciterWarmth + 1.0)
+        && qFuzzyCompare(exciterAir + 1.0, other.exciterAir + 1.0)
         && gainEnabled == other.gainEnabled
         && qFuzzyCompare(gainDb + 100.0, other.gainDb + 100.0)
         && limiterEnabled == other.limiterEnabled
@@ -266,6 +448,34 @@ void AudioDspProcessor::Biquad::setHighPass(double freq, double sampleRate) {
     b0 = ((1.0 + cw) / 2.0) / a0;
     b1 = (-(1.0 + cw)) / a0;
     b2 = ((1.0 + cw) / 2.0) / a0;
+    a1 = (-2.0 * cw) / a0;
+    a2 = (1.0 - alpha) / a0;
+}
+
+void AudioDspProcessor::Biquad::setLowPass(double freq, double sampleRate) {
+    const double w0 = 2.0 * kPi * freq / sampleRate;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    const double alpha = sw / std::sqrt(2.0);
+
+    const double a0 = 1.0 + alpha;
+    b0 = ((1.0 - cw) / 2.0) / a0;
+    b1 = (1.0 - cw) / a0;
+    b2 = ((1.0 - cw) / 2.0) / a0;
+    a1 = (-2.0 * cw) / a0;
+    a2 = (1.0 - alpha) / a0;
+}
+
+void AudioDspProcessor::Biquad::setBandPass(double freq, double q, double sampleRate) {
+    const double w0 = 2.0 * kPi * freq / sampleRate;
+    const double cw = std::cos(w0);
+    const double sw = std::sin(w0);
+    const double alpha = sw / (2.0 * q);
+
+    const double a0 = 1.0 + alpha;
+    b0 = alpha / a0;
+    b1 = 0.0;
+    b2 = -alpha / a0;
     a1 = (-2.0 * cw) / a0;
     a2 = (1.0 - alpha) / a0;
 }
@@ -359,6 +569,8 @@ void AudioDspProcessor::reset() {
     m_inputFifo.clear();
     m_hpf.resetState();
     m_hpfCoeffsValid = false;
+    m_expDetector = 0.0f;
+    m_expGainDb = 0.0f;
     m_gateDetector = 0.0f;
     m_gateGain = 0.0f;
     m_gateOpen = false;
@@ -367,7 +579,14 @@ void AudioDspProcessor::reset() {
     m_eqMid.resetState();
     m_eqHigh.resetState();
     m_eqCoeffsValid = false;
+    m_deessBand.resetState();
+    m_deessCoeffsValid = false;
+    m_deessDetector = 0.0f;
+    m_deessGainDb = 0.0f;
     m_compGainDb = 0.0f;
+    m_excLow.resetState();
+    m_excHigh.resetState();
+    m_excCoeffsValid = false;
     for (auto &ch : m_limDelay)
         ch.fill(0.0f);
     m_limNeeded.fill(1.0f);
@@ -449,6 +668,22 @@ void AudioDspProcessor::updateEqCoefficients() {
     m_eqCoeffsValid = true;
 }
 
+void AudioDspProcessor::updateDeesserCoefficients() {
+    if (!m_deessCoeffsValid || !qFuzzyCompare(m_deessFreqHz + 1.0, m_chain.deesserFreqHz + 1.0)) {
+        m_deessBand.setBandPass(m_chain.deesserFreqHz, 2.0, kSampleRate);
+        m_deessFreqHz = m_chain.deesserFreqHz;
+        m_deessCoeffsValid = true;
+    }
+}
+
+void AudioDspProcessor::updateExciterCoefficients() {
+    if (!m_excCoeffsValid) {
+        m_excLow.setLowPass(140.0, kSampleRate);
+        m_excHigh.setHighPass(3500.0, kSampleRate);
+        m_excCoeffsValid = true;
+    }
+}
+
 void AudioDspProcessor::processBlock480(float *block) {
     if (m_bypassed)
         return;
@@ -462,7 +697,33 @@ void AudioDspProcessor::processBlock480(float *block) {
         }
     }
 
-    // 1. Noise Gate
+    // 1. Downward Expander (gentle, natural background reduction between phrases)
+    if (m_chain.expanderEnabled) {
+        const float detDecay = static_cast<float>(std::exp(-1.0 / (0.015 * kSampleRate)));
+        const float attackCoeff = msCoeff(m_chain.expanderAttackMs, kSampleRate);
+        const float releaseCoeff = msCoeff(m_chain.expanderReleaseMs, kSampleRate);
+        const float thresholdDb = static_cast<float>(m_chain.expanderThresholdDb);
+        const float slope = static_cast<float>(std::max(1.0, m_chain.expanderRatio) - 1.0);
+        const float rangeDb = static_cast<float>(std::min(0.0, m_chain.expanderRangeDb));
+
+        for (int i = 0; i < kFrameSize; ++i) {
+            float peak = 0.0f;
+            for (int ch = 0; ch < m_channels; ++ch)
+                peak = std::max(peak, std::abs(block[i * m_channels + ch]));
+            m_expDetector = std::max(peak, m_expDetector * detDecay);
+            const float inDb = static_cast<float>(linearToDb(m_expDetector));
+            float targetGainDb = 0.0f;
+            if (inDb < thresholdDb)
+                targetGainDb = std::max(rangeDb, -(thresholdDb - inDb) * slope);
+            const float coeff = (targetGainDb > m_expGainDb) ? attackCoeff : releaseCoeff;
+            m_expGainDb += (targetGainDb - m_expGainDb) * coeff;
+            const float gainLin = static_cast<float>(dbToLinear(m_expGainDb));
+            for (int ch = 0; ch < m_channels; ++ch)
+                block[i * m_channels + ch] *= gainLin;
+        }
+    }
+
+    // 2. Noise Gate
     if (m_chain.gateEnabled) {
         const float detDecay = static_cast<float>(std::exp(-1.0 / (0.015 * kSampleRate)));
         const float attackCoeff = msCoeff(m_chain.gateAttackMs, kSampleRate);
@@ -549,7 +810,36 @@ void AudioDspProcessor::processBlock480(float *block) {
         }
     }
 
-    // 4. Compressor
+    // 5. Split-Band Dynamic De-Esser (tames harsh sibilance around 4-10 kHz)
+    if (m_chain.deesserEnabled && m_chain.deesserAmountDb > 0.0) {
+        updateDeesserCoefficients();
+        const float detDecay = static_cast<float>(std::exp(-1.0 / (0.005 * kSampleRate)));
+        const float attackCoeff = msCoeff(2.0, kSampleRate);
+        const float releaseCoeff = msCoeff(45.0, kSampleRate);
+        const float thresholdDb = static_cast<float>(m_chain.deesserThresholdDb);
+        const float maxRedDb = static_cast<float>(m_chain.deesserAmountDb);
+
+        for (int i = 0; i < kFrameSize; ++i) {
+            float sib[2]{0.0f, 0.0f};
+            float sibPeak = 0.0f;
+            for (int ch = 0; ch < m_channels; ++ch) {
+                sib[ch] = m_deessBand.processSample(block[i * m_channels + ch], ch);
+                sibPeak = std::max(sibPeak, std::abs(sib[ch]));
+            }
+            m_deessDetector = std::max(sibPeak, m_deessDetector * detDecay);
+            const float sibDb = static_cast<float>(linearToDb(m_deessDetector));
+            const float overDb = std::max(0.0f, sibDb - thresholdDb);
+            const float targetGainDb = -std::min(maxRedDb, overDb * 0.75f);
+            const float coeff = (targetGainDb < m_deessGainDb) ? attackCoeff : releaseCoeff;
+            m_deessGainDb += (targetGainDb - m_deessGainDb) * coeff;
+
+            const float deltaLin = static_cast<float>(dbToLinear(m_deessGainDb)) - 1.0f;
+            for (int ch = 0; ch < m_channels; ++ch)
+                block[i * m_channels + ch] += sib[ch] * deltaLin;
+        }
+    }
+
+    // 6. Compressor
     if (m_chain.compEnabled) {
         const float attackCoeff = msCoeff(m_chain.compAttackMs, kSampleRate);
         const float releaseCoeff = msCoeff(m_chain.compReleaseMs, kSampleRate);
@@ -573,7 +863,25 @@ void AudioDspProcessor::processBlock480(float *block) {
         }
     }
 
-    // 5. Gain (standalone make-up / broadcast level stage before limiter)
+    // 7. Broadcast Exciter (APHEX-style Warmth / Big Bottom + Aural Exciter Air)
+    if (m_chain.exciterEnabled && (m_chain.exciterWarmth > 0.0 || m_chain.exciterAir > 0.0)) {
+        updateExciterCoefficients();
+        const float warmthMix = static_cast<float>((m_chain.exciterWarmth / 100.0) * 0.35);
+        const float airMix = static_cast<float>((m_chain.exciterAir / 100.0) * 0.22);
+        for (int i = 0; i < kFrameSize; ++i) {
+            for (int ch = 0; ch < m_channels; ++ch) {
+                const float x = block[i * m_channels + ch];
+                const float lo = m_excLow.processSample(x, ch);
+                const float hi = m_excHigh.processSample(x, ch);
+                // Asymmetric soft saturation generates musical 2nd + 3rd order broadcast harmonics.
+                const float loSat = std::tanh(2.2f * lo + 0.12f * lo * lo) - lo;
+                const float hiSat = std::tanh(2.5f * hi + 0.10f * hi * hi) - hi;
+                block[i * m_channels + ch] = x + warmthMix * (lo + loSat) + airMix * (hi + hiSat);
+            }
+        }
+    }
+
+    // 8. Gain (standalone make-up / broadcast level stage before limiter)
     if (m_chain.gainEnabled && !qFuzzyIsNull(m_chain.gainDb)) {
         const float gainLin = static_cast<float>(dbToLinear(m_chain.gainDb));
         const int total = kFrameSize * m_channels;

@@ -9,13 +9,21 @@
 struct SpeexPreprocessState_;
 struct DenoiseState;
 
-// Serializable configuration for the 7-stage per-source audio filter chain.
+// Serializable configuration for the 10-stage per-source broadcast audio filter chain.
 struct AudioFilterChain {
     // Stage 0: High-Pass Filter (Subsonic / Rumble Cut)
     bool hpfEnabled = false;
     double hpfFreqHz = 80.0;
 
-    // Stage 1: Noise Gate
+    // Stage 1: Downward Expander (natural background reduction between phrases)
+    bool expanderEnabled = false;
+    double expanderThresholdDb = -38.0;
+    double expanderRatio = 2.5;
+    double expanderRangeDb = -16.0;
+    double expanderAttackMs = 10.0;
+    double expanderReleaseMs = 140.0;
+
+    // Stage 2: Noise Gate
     bool gateEnabled = true;
     double gateCloseDb = -40.0;
     double gateOpenDb = -35.0;
@@ -23,18 +31,24 @@ struct AudioFilterChain {
     double gateHoldMs = 200.0;
     double gateReleaseMs = 150.0;
 
-    // Stage 2: Noise Suppression ("speex" or "rnnoise")
+    // Stage 3: Noise Suppression ("speex" or "rnnoise")
     bool suppressEnabled = true;
     QString suppressMethod = QStringLiteral("speex");
     int suppressDb = -30;
 
-    // Stage 3: 3-Band Equalizer
+    // Stage 4: 3-Band Equalizer
     bool eqEnabled = true;
     double eqLowDb = 2.0;
     double eqMidDb = 0.0;
     double eqHighDb = 0.0;
 
-    // Stage 4: Compressor
+    // Stage 5: De-Esser (split-band dynamic sibilance control)
+    bool deesserEnabled = false;
+    double deesserFreqHz = 6500.0;
+    double deesserThresholdDb = -26.0;
+    double deesserAmountDb = 8.0;
+
+    // Stage 6: Compressor
     bool compEnabled = true;
     double compThresholdDb = -18.0;
     double compRatio = 4.0;
@@ -42,11 +56,16 @@ struct AudioFilterChain {
     double compReleaseMs = 60.0;
     double compOutputGainDb = 7.0;
 
-    // Stage 5: Gain
+    // Stage 7: Broadcast Exciter (APHEX-style Warmth + Air harmonic enhancer)
+    bool exciterEnabled = false;
+    double exciterWarmth = 25.0; // 0..100%
+    double exciterAir = 20.0;    // 0..100%
+
+    // Stage 8: Gain
     bool gainEnabled = false;
     double gainDb = 0.0;
 
-    // Stage 6: Limiter
+    // Stage 9: Limiter
     bool limiterEnabled = true;
     double limiterThresholdDb = -6.0;
     double limiterReleaseMs = 60.0;
@@ -54,6 +73,8 @@ struct AudioFilterChain {
     static AudioFilterChain voicePreset();
     static AudioFilterChain broadcastPreset();
     static AudioFilterChain radioVoicePreset();
+    static AudioFilterChain podcastPreset();
+    static AudioFilterChain noisyRoomPreset();
     static AudioFilterChain flatPreset();
 
     int enabledStageCount() const;
@@ -72,7 +93,8 @@ struct AudioMeterReading {
     bool gateOpen = true;
 };
 
-// Stateful 48 kHz real-time 7-stage DSP processor (HPF -> Gate -> Suppression -> 3-Band EQ -> Compressor -> Gain -> Limiter).
+// Stateful 48 kHz real-time 10-stage broadcast DSP processor
+// (HPF -> Expander -> Gate -> Suppression -> 3-Band EQ -> De-Esser -> Compressor -> Exciter -> Gain -> Limiter).
 class AudioDspProcessor {
 public:
     static constexpr int kSampleRate = 48000;
@@ -107,6 +129,8 @@ private:
         std::array<double, 2> z2{0.0, 0.0};
 
         void setHighPass(double freq, double sampleRate);
+        void setLowPass(double freq, double sampleRate);
+        void setBandPass(double freq, double q, double sampleRate);
         void setLowShelf(double freq, double gainDb, double sampleRate);
         void setPeaking(double freq, double q, double gainDb, double sampleRate);
         void setHighShelf(double freq, double gainDb, double sampleRate);
@@ -118,6 +142,8 @@ private:
     void destroySuppressors();
     void updateHpfCoefficients();
     void updateEqCoefficients();
+    void updateDeesserCoefficients();
+    void updateExciterCoefficients();
     void processBlock480(float *block);
 
     int m_channels = 2;
@@ -131,7 +157,11 @@ private:
     double m_hpfFreqHz = 80.0;
     bool m_hpfCoeffsValid = false;
 
-    // Stage 1: Noise Gate state
+    // Stage 1: Downward Expander state
+    float m_expDetector = 0.0f;
+    float m_expGainDb = 0.0f;
+
+    // Stage 2: Noise Gate state
     float m_gateDetector = 0.0f;
     float m_gateGain = 1.0f;
     bool m_gateOpen = true;
@@ -152,10 +182,22 @@ private:
     double m_eqHighDb = 0.0;
     bool m_eqCoeffsValid = false;
 
-    // Stage 4: Compressor state
+    // Stage 5: De-Esser state
+    Biquad m_deessBand;
+    double m_deessFreqHz = 6500.0;
+    bool m_deessCoeffsValid = false;
+    float m_deessDetector = 0.0f;
+    float m_deessGainDb = 0.0f;
+
+    // Stage 6: Compressor state
     float m_compGainDb = 0.0f;
 
-    // Stage 5: Lookahead Limiter state
+    // Stage 7: Broadcast Exciter state
+    Biquad m_excLow;
+    Biquad m_excHigh;
+    bool m_excCoeffsValid = false;
+
+    // Stage 9: Lookahead Limiter state
     std::array<std::array<float, kLookaheadSamples>, 2> m_limDelay{};
     std::array<float, kLookaheadSamples> m_limNeeded{};
     int m_limWriteIdx = 0;

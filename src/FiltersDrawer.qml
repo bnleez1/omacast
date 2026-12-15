@@ -34,6 +34,11 @@ Rectangle {
         return qsTr("%1 Hz").arg(Math.round(Number(val)).toLocaleString(Qt.locale(), "f", 0))
     }
 
+    function fmtPct(val) {
+        void translator.language
+        return qsTr("%1%").arg(Math.round(Number(val)).toLocaleString(Qt.locale(), "f", 0))
+    }
+
     function fmtRatio(val) {
         void translator.language
         return qsTr("%1:1").arg(Number(val).toLocaleString(Qt.locale(), "f", 1))
@@ -43,16 +48,22 @@ Rectangle {
         if (!f)
             return false
         if (idx === 0) return Boolean(f.hpfEnabled)
-        if (idx === 1) return Boolean(f.gateEnabled)
-        if (idx === 2) return Boolean(f.suppressEnabled)
-        if (idx === 3) return Boolean(f.eqEnabled)
-        if (idx === 4) return Boolean(f.compEnabled)
-        if (idx === 5) return Boolean(f.gainEnabled)
+        if (idx === 1) return Boolean(f.expanderEnabled)
+        if (idx === 2) return Boolean(f.gateEnabled)
+        if (idx === 3) return Boolean(f.suppressEnabled)
+        if (idx === 4) return Boolean(f.eqEnabled)
+        if (idx === 5) return Boolean(f.deesserEnabled)
+        if (idx === 6) return Boolean(f.compEnabled)
+        if (idx === 7) return Boolean(f.exciterEnabled)
+        if (idx === 8) return Boolean(f.gainEnabled)
         return Boolean(f.limiterEnabled)
     }
 
     function toggleStage(idx, checked) {
-        const keys = ["hpfEnabled", "gateEnabled", "suppressEnabled", "eqEnabled", "compEnabled", "gainEnabled", "limiterEnabled"]
+        const keys = [
+            "hpfEnabled", "expanderEnabled", "gateEnabled", "suppressEnabled", "eqEnabled",
+            "deesserEnabled", "compEnabled", "exciterEnabled", "gainEnabled", "limiterEnabled"
+        ]
         backend.scene.setAudioFilterParam("", keys[idx], checked)
     }
 
@@ -168,13 +179,15 @@ Rectangle {
             ComboBox {
                 id: filterPresetCombo
                 objectName: "filterPresetCombo"
-                Layout.preferredWidth: 196
+                Layout.preferredWidth: 214
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
                 displayText: qsTr("Presets...")
                 model: [
                     { label: qsTr("Broadcast Radio (OBS)"), id: "broadcast" },
-                    { label: qsTr("Radio Voice (Full)"), id: "radio" },
+                    { label: qsTr("FM Radio Studio (Full)"), id: "radio" },
+                    { label: qsTr("Warm Podcast / Lecture"), id: "podcast" },
+                    { label: qsTr("Noisy Room Rescue"), id: "noisy" },
                     { label: qsTr("Default Voice"), id: "voice" },
                     { label: qsTr("Flat (Off)"), id: "flat" }
                 ]
@@ -212,20 +225,23 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 12
 
-            // Left: 7 broadcast pipeline stages
+            // Left: 10 broadcast pipeline stages
             ListView {
                 id: stageList
                 Layout.preferredWidth: 218
                 Layout.fillHeight: true
                 clip: true
-                spacing: 3
+                spacing: 1
                 currentIndex: drawer.currentStage
                 model: [
                     qsTr("High-Pass Filter"),
+                    qsTr("Downward Expander"),
                     qsTr("Noise Gate"),
                     qsTr("Noise Suppression"),
                     qsTr("3-Band Equalizer"),
+                    qsTr("De-Esser"),
                     qsTr("Compressor"),
+                    qsTr("Broadcast Exciter"),
                     qsTr("Gain"),
                     qsTr("Limiter")
                 ]
@@ -234,7 +250,7 @@ Rectangle {
                     required property int index
                     required property string modelData
                     width: stageList.width
-                    height: 38
+                    height: 28
                     radius: Math.min(4, theme.radius)
                     color: drawer.currentStage === index ? theme.colors.selection : "transparent"
 
@@ -303,7 +319,56 @@ Rectangle {
                     }
                 }
 
-                // 1: Noise Gate
+                // 1: Downward Expander
+                Item {
+                    Flickable {
+                        anchors.fill: parent
+                        contentHeight: expCol.implicitHeight
+                        clip: true
+                        ColumnLayout {
+                            id: expCol
+                            width: parent.width
+                            spacing: 4
+                            FilterSliderRow {
+                                labelText: qsTr("Threshold")
+                                paramKey: "expanderThresholdDb"
+                                minValue: -70; maxValue: 0; stepSize: 0.5
+                                currentValue: Number(drawer.f.expanderThresholdDb !== undefined ? drawer.f.expanderThresholdDb : -38)
+                                valueText: drawer.fmtDb(currentValue)
+                            }
+                            FilterSliderRow {
+                                labelText: qsTr("Ratio")
+                                paramKey: "expanderRatio"
+                                minValue: 1.2; maxValue: 8.0; stepSize: 0.1
+                                currentValue: Number(drawer.f.expanderRatio !== undefined ? drawer.f.expanderRatio : 2.5)
+                                valueText: drawer.fmtRatio(currentValue)
+                            }
+                            FilterSliderRow {
+                                labelText: qsTr("Max Reduction")
+                                paramKey: "expanderRangeDb"
+                                minValue: -40; maxValue: 0; stepSize: 1
+                                currentValue: Number(drawer.f.expanderRangeDb !== undefined ? drawer.f.expanderRangeDb : -16)
+                                valueText: drawer.fmtDb(currentValue)
+                            }
+                            FilterSliderRow {
+                                labelText: qsTr("Attack Time")
+                                paramKey: "expanderAttackMs"
+                                minValue: 1; maxValue: 200; stepSize: 1
+                                currentValue: Number(drawer.f.expanderAttackMs !== undefined ? drawer.f.expanderAttackMs : 10)
+                                valueText: drawer.fmtMs(currentValue)
+                            }
+                            FilterSliderRow {
+                                labelText: qsTr("Release Time")
+                                paramKey: "expanderReleaseMs"
+                                minValue: 20; maxValue: 1000; stepSize: 5
+                                currentValue: Number(drawer.f.expanderReleaseMs !== undefined ? drawer.f.expanderReleaseMs : 140)
+                                valueText: drawer.fmtMs(currentValue)
+                            }
+                        }
+                    }
+                }
+
+                // 2: Noise Gate
                 Item {
                     Flickable {
                         anchors.fill: parent
@@ -422,7 +487,44 @@ Rectangle {
                     }
                 }
 
-                // 3: Compressor
+                // 5: De-Esser
+                Item {
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 6
+                        FilterSliderRow {
+                            labelText: qsTr("Sibilance Freq")
+                            paramKey: "deesserFreqHz"
+                            minValue: 4000; maxValue: 10000; stepSize: 100
+                            currentValue: Number(drawer.f.deesserFreqHz !== undefined ? drawer.f.deesserFreqHz : 6500)
+                            valueText: drawer.fmtHz(currentValue)
+                        }
+                        FilterSliderRow {
+                            labelText: qsTr("Threshold")
+                            paramKey: "deesserThresholdDb"
+                            minValue: -50; maxValue: 0; stepSize: 0.5
+                            currentValue: Number(drawer.f.deesserThresholdDb !== undefined ? drawer.f.deesserThresholdDb : -26)
+                            valueText: drawer.fmtDb(currentValue)
+                        }
+                        FilterSliderRow {
+                            labelText: qsTr("Reduction")
+                            paramKey: "deesserAmountDb"
+                            minValue: 0; maxValue: 18; stepSize: 0.5
+                            currentValue: Number(drawer.f.deesserAmountDb !== undefined ? drawer.f.deesserAmountDb : 8)
+                            valueText: drawer.fmtDb(currentValue)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Dynamically tames harsh 's' and 'sh' sibilance while keeping vocals bright and clear.")
+                            font.pixelSize: 11
+                            color: theme.colors.muted
+                            wrapMode: Text.WordWrap
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+
+                // 6: Compressor
                 Item {
                     Flickable {
                         anchors.fill: parent
@@ -471,7 +573,37 @@ Rectangle {
                     }
                 }
 
-                // 5: Gain
+                // 7: Broadcast Exciter
+                Item {
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
+                        FilterSliderRow {
+                            labelText: qsTr("Warmth (Low)")
+                            paramKey: "exciterWarmth"
+                            minValue: 0; maxValue: 100; stepSize: 1
+                            currentValue: Number(drawer.f.exciterWarmth !== undefined ? drawer.f.exciterWarmth : 25)
+                            valueText: drawer.fmtPct(currentValue)
+                        }
+                        FilterSliderRow {
+                            labelText: qsTr("Air (Presence)")
+                            paramKey: "exciterAir"
+                            minValue: 0; maxValue: 100; stepSize: 1
+                            currentValue: Number(drawer.f.exciterAir !== undefined ? drawer.f.exciterAir : 20)
+                            valueText: drawer.fmtPct(currentValue)
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("APHEX-style harmonic warmth and upper-air sheen for authoritative FM broadcast presence.")
+                            font.pixelSize: 11
+                            color: theme.colors.muted
+                            wrapMode: Text.WordWrap
+                        }
+                        Item { Layout.fillHeight: true }
+                    }
+                }
+
+                // 8: Gain
                 Item {
                     ColumnLayout {
                         anchors.fill: parent

@@ -1086,6 +1086,12 @@ void SceneModel::applyAudioFilterPreset(const QString &id, const QString &preset
     } else if (preset == QLatin1String("radio")) {
         s.filtersEnabled = true;
         s.filters = AudioFilterChain::radioVoicePreset();
+    } else if (preset == QLatin1String("podcast")) {
+        s.filtersEnabled = true;
+        s.filters = AudioFilterChain::podcastPreset();
+    } else if (preset == QLatin1String("noisy")) {
+        s.filtersEnabled = true;
+        s.filters = AudioFilterChain::noisyRoomPreset();
     } else if (preset == QLatin1String("flat")) {
         s.filtersEnabled = false;
         s.filters = AudioFilterChain::flatPreset();

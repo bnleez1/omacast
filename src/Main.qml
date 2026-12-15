@@ -1033,7 +1033,7 @@ ApplicationWindow {
 
                     Item {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: win.filtersOpen ? 324 : 148
+                        Layout.preferredHeight: win.filtersOpen ? 372 : 148
 
                         StackLayout {
                             anchors.fill: parent
