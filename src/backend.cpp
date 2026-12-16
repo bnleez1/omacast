@@ -73,6 +73,9 @@ Backend::Backend(const QString &configDir, std::unique_ptr<FilePicker> filePicke
     connect(&m_recorder, &Recorder::recordingSaved, this, [this](const QString &path) {
         setNotice(tr("Saved recording: %1").arg(QFileInfo(path).fileName()));
     });
+    connect(&m_recorder, &Recorder::streamEnded, this, [this]() {
+        setNotice(tr("Live stream ended."));
+    });
     connect(&m_recorder, &Recorder::recordingFailed, this, &Backend::setNotice);
 
     connect(m_filePicker.get(), &FilePicker::imageSelected, this, [this](const QString &path) {
@@ -135,6 +138,11 @@ void Backend::setAccentColor(const QColor &accent) {
 QString Backend::statusText() const {
     switch (m_recorder.state()) {
     case Recorder::Recording:
+        if (m_recorder.streaming()) {
+            return m_recorder.outputMode() == Recorder::StreamAndRecord
+                       ? tr("LIVE + REC %1").arg(m_recorder.formattedDuration())
+                       : tr("LIVE %1").arg(m_recorder.formattedDuration());
+        }
         return tr("REC %1").arg(m_recorder.formattedDuration());
     case Recorder::Paused:
         return tr("PAUSED %1").arg(m_recorder.formattedDuration());
@@ -153,6 +161,8 @@ void Backend::setPreviewActive(bool active) {
 }
 
 void Backend::toggleRecordPause() {
+    if (m_recorder.streaming())
+        return;
     switch (m_recorder.state()) {
     case Recorder::Idle:
         clearNotice();
@@ -174,6 +184,25 @@ void Backend::toggleRecordPause() {
 
 void Backend::stopRecording() {
     m_recorder.stop();
+}
+
+void Backend::toggleStream() {
+    if (m_recorder.streaming()) {
+        m_recorder.stop();
+        return;
+    }
+    if (m_recorder.state() != Recorder::Idle)
+        return;
+    clearNotice();
+    m_mixer.flushMixQueues();
+    m_recorder.startStream(m_scene.streamServerUrl(), m_scene.streamKey(), m_scene.canvasWidth(),
+                           m_scene.canvasHeight(), m_scene.fps(), m_scene.encoder(), m_scene.streamBitrateKbps(),
+                           m_scene.streamRecordBackup(), m_scene.outputDir(), m_scene.targetLufs());
+}
+
+void Backend::stopStream() {
+    if (m_recorder.streaming())
+        m_recorder.stop();
 }
 
 void Backend::pickImageForSource(int targetIndex, double dropX, double dropY) {

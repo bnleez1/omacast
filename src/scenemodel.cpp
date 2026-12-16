@@ -11,6 +11,7 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <algorithm>
+#include <sys/stat.h>
 
 // Crop is in source pixels; 8K frames need more than the old 1000 px limit.
 constexpr int kMaxCrop = 8000;
@@ -471,6 +472,57 @@ void SceneModel::setTargetLufs(int lufs) {
     if (normalized == m_targetLufs)
         return;
     m_targetLufs = normalized;
+    save();
+    emit settingsChanged();
+}
+
+void SceneModel::setStreamService(const QString &service) {
+    const QString norm = (service == QLatin1String("custom"))
+                             ? QStringLiteral("custom")
+                             : QStringLiteral("substack");
+    bool changed = (norm != m_streamService);
+    m_streamService = norm;
+    if (norm == QLatin1String("substack") && m_streamServerUrl.trimmed().isEmpty()) {
+        m_streamServerUrl = substackMuxUrl();
+        changed = true;
+    }
+    if (!changed)
+        return;
+    save();
+    emit settingsChanged();
+}
+
+void SceneModel::setStreamServerUrl(const QString &url) {
+    const QString trimmed = url.trimmed();
+    if (trimmed == m_streamServerUrl)
+        return;
+    m_streamServerUrl = trimmed;
+    save();
+    emit settingsChanged();
+}
+
+void SceneModel::setStreamKey(const QString &key) {
+    const QString trimmed = key.trimmed();
+    if (trimmed == m_streamKey)
+        return;
+    m_streamKey = trimmed;
+    save();
+    emit settingsChanged();
+}
+
+void SceneModel::setStreamBitrateKbps(int kbps) {
+    const int clamped = std::clamp(kbps, 1500, 8000);
+    if (clamped == m_streamBitrateKbps)
+        return;
+    m_streamBitrateKbps = clamped;
+    save();
+    emit settingsChanged();
+}
+
+void SceneModel::setStreamRecordBackup(bool enabled) {
+    if (enabled == m_streamRecordBackup)
+        return;
+    m_streamRecordBackup = enabled;
     save();
     emit settingsChanged();
 }
@@ -1205,6 +1257,23 @@ bool SceneModel::load() {
     m_encoder = (enc == QLatin1String("vaapi") || enc == QLatin1String("x264")) ? enc : QStringLiteral("auto");
     m_targetLufs = normalizeTargetLufs(root.value("targetLufs").toInt(-14));
 
+    if (root.contains("stream") && root.value("stream").isObject()) {
+        const QJsonObject st = root.value("stream").toObject();
+        const QString svc = st.value("service").toString(QStringLiteral("substack"));
+        m_streamService = (svc == QLatin1String("custom")) ? QStringLiteral("custom") : QStringLiteral("substack");
+        const QString url = st.value("serverUrl").toString().trimmed();
+        m_streamServerUrl = url.isEmpty() && m_streamService == QLatin1String("substack") ? substackMuxUrl() : url;
+        m_streamKey = st.value("streamKey").toString().trimmed();
+        m_streamBitrateKbps = std::clamp(st.value("bitrateKbps").toInt(4500), 1500, 8000);
+        m_streamRecordBackup = st.value("recordBackup").toBool(true);
+    } else {
+        m_streamService = QStringLiteral("substack");
+        m_streamServerUrl = substackMuxUrl();
+        m_streamKey.clear();
+        m_streamBitrateKbps = 4500;
+        m_streamRecordBackup = true;
+    }
+
     m_selectedIndex = m_sources.isEmpty() ? -1 : 0;
     m_selectedAudioId.clear();
     endResetModel();
@@ -1238,6 +1307,13 @@ bool SceneModel::save() const {
             {"sources", scSources},
         });
     }
+    const QJsonObject streamObj{
+        {"service", m_streamService},
+        {"serverUrl", m_streamServerUrl},
+        {"streamKey", m_streamKey},
+        {"bitrateKbps", m_streamBitrateKbps},
+        {"recordBackup", m_streamRecordBackup},
+    };
     const QJsonObject root{
         {"version", 2},
         {"outputDir", compactHomePath(m_outputDir)},
@@ -1246,6 +1322,7 @@ bool SceneModel::save() const {
         {"fps", m_fps},
         {"encoder", m_encoder},
         {"targetLufs", m_targetLufs},
+        {"stream", streamObj},
         {"activeSceneIndex", m_activeSceneIndex},
         {"scenes", scenesArr},
         {"sources", arr},
@@ -1261,6 +1338,8 @@ bool SceneModel::save() const {
         emit const_cast<SceneModel *>(this)->saveFailed(file.errorString());
         return false;
     }
+    if (!m_streamKey.isEmpty())
+        ::chmod(targetPath.toUtf8().constData(), 0600);
     return true;
 }
 

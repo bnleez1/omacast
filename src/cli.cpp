@@ -42,6 +42,20 @@ bool ffmpegHasFilter(const QString &filterName) {
     return p.readAllStandardOutput().contains(filterName.toUtf8());
 }
 
+bool ffmpegHasProtocol(const QString &protoName) {
+    QProcess p;
+    p.start(QStringLiteral("ffmpeg"), {QStringLiteral("-hide_banner"), QStringLiteral("-protocols")});
+    if (!p.waitForFinished(2000))
+        return false;
+    const QList<QByteArray> lines = p.readAllStandardOutput().split('\n');
+    const QByteArray target = protoName.toUtf8();
+    for (const QByteArray &line : lines) {
+        if (line.trimmed() == target)
+            return true;
+    }
+    return false;
+}
+
 int printHelp() {
     printOut(QStringLiteral(
         "Omacast — Native Omarchy Studio Recorder\n\n"
@@ -119,6 +133,13 @@ int Cli::run(const QStringList &args, const QString &configDir) {
         QJsonArray sourcesJson;
         for (const SourceItem &s : scene.sources())
             sourcesJson.append(s.toJson());
+        const QJsonObject streamJson{
+            {"service", scene.streamService()},
+            {"serverUrl", scene.streamServerUrl()},
+            {"bitrateKbps", scene.streamBitrateKbps()},
+            {"recordBackup", scene.streamRecordBackup()},
+            {"hasKey", !scene.streamKey().isEmpty()},
+        };
         const QJsonObject root{
             {"configPath", scene.configPath()},
             {"outputDir", scene.outputDir()},
@@ -127,6 +148,7 @@ int Cli::run(const QStringList &args, const QString &configDir) {
             {"fps", scene.fps()},
             {"encoder", scene.encoder()},
             {"targetLufs", scene.targetLufs()},
+            {"stream", streamJson},
             {"sources", sourcesJson},
         };
         if (json) {
@@ -142,6 +164,11 @@ int Cli::run(const QStringList &args, const QString &configDir) {
                          .arg(scene.canvasHeight())
                          .arg(scene.fps())
                          .arg(scene.encoder(), lufsLabel));
+            printOut(QStringLiteral("Stream: %1 (%2, %3 kbps, key=%4, backup=%5)")
+                         .arg(scene.streamService(), scene.streamServerUrl())
+                         .arg(scene.streamBitrateKbps())
+                         .arg(scene.streamKey().isEmpty() ? QStringLiteral("missing") : QStringLiteral("configured"),
+                              scene.streamRecordBackup() ? QStringLiteral("yes") : QStringLiteral("no")));
             printOut(QStringLiteral("Sources (%1):").arg(scene.count()));
             for (const SourceItem &s : scene.sources()) {
                 printOut(QStringLiteral("  - %1 [%2] visible=%3 filters=%4")
@@ -194,6 +221,8 @@ int Cli::run(const QStringList &args, const QString &configDir) {
                            && QFileInfo::exists(QStringLiteral("/dev/dri/renderD128"));
         const bool hasAac = hasFfmpeg && ffmpegHasEncoder(QStringLiteral("aac"));
         const bool hasLoudnorm = hasFfmpeg && ffmpegHasFilter(QStringLiteral("loudnorm"));
+        const bool hasRtmp = hasFfmpeg && ffmpegHasProtocol(QStringLiteral("rtmp"));
+        const bool hasRtmps = hasFfmpeg && ffmpegHasProtocol(QStringLiteral("rtmps"));
         const bool outputWritable = QDir().mkpath(scene.outputDir()) && QFileInfo(scene.outputDir()).isWritable();
 
         DeviceManager devices;
@@ -209,6 +238,8 @@ int Cli::run(const QStringList &args, const QString &configDir) {
             {"vaapi", hasVaapi},
             {"aac", hasAac},
             {"loudnorm", hasLoudnorm},
+            {"rtmp", hasRtmp},
+            {"rtmps", hasRtmps},
             {"outputDir", scene.outputDir()},
             {"outputWritable", outputWritable},
             {"waylandNativeCapture", wayland.nativeWaylandAvailable()},
@@ -219,12 +250,13 @@ int Cli::run(const QStringList &args, const QString &configDir) {
         if (json) {
             printOut(QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented)));
         } else {
-            printOut(QStringLiteral("FFmpeg: %1 (vaapi=%2, x264=%3, aac=%4, loudnorm=%5)")
+            printOut(QStringLiteral("FFmpeg: %1 (vaapi=%2, x264=%3, aac=%4, loudnorm=%5, rtmps=%6)")
                          .arg(hasFfmpeg ? QStringLiteral("ok") : QStringLiteral("MISSING"),
                               hasVaapi ? QStringLiteral("yes") : QStringLiteral("no"),
                               hasX264 ? QStringLiteral("yes") : QStringLiteral("no"),
                               hasAac ? QStringLiteral("yes") : QStringLiteral("no"),
-                              hasLoudnorm ? QStringLiteral("yes") : QStringLiteral("no")));
+                              hasLoudnorm ? QStringLiteral("yes") : QStringLiteral("no"),
+                              hasRtmps ? QStringLiteral("yes") : QStringLiteral("no")));
             printOut(QStringLiteral("Output directory (%1): %2")
                          .arg(scene.outputDir(), outputWritable ? QStringLiteral("writable") : QStringLiteral("NOT WRITABLE")));
             printOut(QStringLiteral("Wayland screencopy: %1")

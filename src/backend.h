@@ -41,6 +41,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList windows READ windows NOTIFY windowsChanged)
     Q_PROPERTY(QString autoMonitor READ autoMonitor NOTIFY monitorsChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY statusChanged)
+    Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY statusChanged)
     Q_PROPERTY(bool finalizing READ finalizing NOTIFY statusChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
@@ -62,7 +63,8 @@ public:
     QVariantList windows() const { return m_wayland.windows(); }
     QString autoMonitor() const { return m_wayland.autoMonitorId(); }
 
-    bool recording() const { return m_recorder.state() == Recorder::Recording; }
+    bool recording() const { return m_recorder.state() == Recorder::Recording && !m_recorder.streaming(); }
+    bool streaming() const { return m_recorder.streaming(); }
     bool paused() const { return m_recorder.state() == Recorder::Paused; }
     bool finalizing() const { return m_recorder.state() == Recorder::Finalizing; }
     QString statusText() const;
@@ -83,6 +85,8 @@ public:
     Q_INVOKABLE void setOwnScreen(const QString &connector) { m_wayland.setAvoidOutput(connector); }
     Q_INVOKABLE void toggleRecordPause();
     Q_INVOKABLE void stopRecording();
+    Q_INVOKABLE void toggleStream();
+    Q_INVOKABLE void stopStream();
     Q_INVOKABLE void pickImageForSource(int targetIndex = -1, double dropX = -1.0, double dropY = -1.0);
     Q_INVOKABLE void pickMediaForSource(int targetIndex = -1, double dropX = -1.0, double dropY = -1.0);
     Q_INVOKABLE void addDroppedFile(const QString &fileUrlOrPath, double canvasX, double canvasY);

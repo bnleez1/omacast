@@ -19,10 +19,12 @@
 
 class QEventLoopLocker;
 
-// Asynchronous dual-FIFO FFmpeg MP4 recorder with Pause/Resume and crash-safe fragmented capture + faststart remux.
+// Asynchronous dual-FIFO FFmpeg MP4 recorder & RTMP/RTMPS live streamer with Pause/Resume and crash-safe capture.
 class Recorder : public QObject {
     Q_OBJECT
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
+    Q_PROPERTY(OutputMode outputMode READ outputMode NOTIFY stateChanged)
+    Q_PROPERTY(bool streaming READ streaming NOTIFY stateChanged)
     Q_PROPERTY(qint64 elapsedMs READ elapsedMs NOTIFY elapsedChanged)
     Q_PROPERTY(QString formattedDuration READ formattedDuration NOTIFY elapsedChanged)
     Q_PROPERTY(QString lastRecordingPath READ lastRecordingPath NOTIFY lastRecordingChanged)
@@ -38,6 +40,13 @@ public:
     };
     Q_ENUM(State)
 
+    enum OutputMode {
+        RecordOnly = 0,
+        StreamOnly,
+        StreamAndRecord
+    };
+    Q_ENUM(OutputMode)
+
     using FrameSupplier = std::function<QImage()>;
     using AudioSupplier = std::function<std::vector<float>(int frameCount)>;
 
@@ -45,6 +54,8 @@ public:
     ~Recorder() override;
 
     State state() const { return m_state; }
+    OutputMode outputMode() const { return m_outputMode; }
+    bool streaming() const { return m_state == Recording && m_outputMode != RecordOnly; }
     qint64 elapsedMs() const;
     QString formattedDuration() const;
     QString lastRecordingPath() const { return m_lastRecordingPath; }
@@ -55,8 +66,16 @@ public:
 
     Q_INVOKABLE bool start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref,
                            int targetLufs = -14);
+    Q_INVOKABLE bool startStream(const QString &serverUrl, const QString &streamKey, int width, int height, int fps,
+                                 const QString &encoderPref, int videoBitrateKbps = 4500, bool recordBackup = false,
+                                 const QString &outputDir = {}, int targetLufs = -14);
     int targetLufs() const { return m_targetLufs; }
     static QString buildLoudnormFilter(const QByteArray &ffmpegStderr, int targetLufs);
+    static QString buildRtmpTarget(const QString &serverUrl, const QString &streamKey);
+    static QString redactSecret(const QString &text, const QString &secret);
+    static QStringList buildFfmpegArgs(const QString &videoPipePath, const QString &audioPipePath, int width,
+                                       int height, int fps, bool useVaapi, OutputMode mode, const QString &partPath,
+                                       const QString &rtmpTarget, int videoBitrateKbps);
     Q_INVOKABLE void pause();
     Q_INVOKABLE void resume();
     Q_INVOKABLE void stop();
@@ -70,6 +89,7 @@ signals:
     void lastRecordingChanged();
     void errorChanged();
     void recordingSaved(const QString &path);
+    void streamEnded();
     void recordingFailed(const QString &message);
 
 private slots:
@@ -90,9 +110,12 @@ private:
     void cleanupRuntime();
 
     State m_state = Idle;
+    OutputMode m_outputMode = RecordOnly;
     QString m_outputDir;
     QString m_partPath;
     QString m_finalPath;
+    QString m_rtmpTarget;
+    QString m_streamKey;
     QString m_lastRecordingPath;
     QString m_encoderPref = QStringLiteral("auto");
     QString m_activeEncoderLabel;
@@ -102,6 +125,7 @@ private:
     int m_height = 1080;
     int m_fps = 60;
     int m_targetLufs = -14;
+    int m_videoBitrateKbps = 4500;
     bool m_usingVaapi = false;
     bool m_retriedSoftware = false;
     QString m_activeLoudnormFilter;

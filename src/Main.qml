@@ -63,7 +63,7 @@ ApplicationWindow {
     Component.onCompleted: backend.setOwnScreen(ownScreen)
 
     onClosing: function(close) {
-        if (backend.recording || backend.paused) {
+        if (backend.recording || backend.paused || backend.streaming) {
             close.accepted = false
             quitDialog.open()
             return
@@ -158,7 +158,7 @@ ApplicationWindow {
     }
 
     function requestQuit() {
-        if (backend.recording || backend.paused)
+        if (backend.recording || backend.paused || backend.streaming)
             quitDialog.open()
         else {
             backend.scene.save()
@@ -166,8 +166,8 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "Space"; enabled: !win.typing && !backend.finalizing; onActivated: backend.toggleRecordPause() }
-    Shortcut { sequence: "S"; enabled: !win.typing && (backend.recording || backend.paused); onActivated: backend.stopRecording() }
+    Shortcut { sequence: "Space"; enabled: !win.typing && !backend.finalizing && !backend.streaming; onActivated: backend.toggleRecordPause() }
+    Shortcut { sequence: "S"; enabled: !win.typing && (backend.recording || backend.paused || backend.streaming); onActivated: backend.stopRecording() }
     Shortcut {
         sequence: "M"
         enabled: !win.typing
@@ -236,7 +236,7 @@ ApplicationWindow {
                         Layout.preferredWidth: 10
                         Layout.preferredHeight: 10
                         radius: 5
-                        color: backend.recording ? theme.colors.red
+                        color: (backend.recording || backend.streaming) ? theme.colors.red
                              : (backend.paused ? theme.colors.yellow : theme.accent)
                     }
 
@@ -248,7 +248,7 @@ ApplicationWindow {
 
                     Rectangle {
                         radius: Math.min(4, theme.radius)
-                        color: backend.recording ? Qt.rgba(theme.colors.red.r, theme.colors.red.g, theme.colors.red.b, 0.18)
+                        color: (backend.recording || backend.streaming) ? Qt.rgba(theme.colors.red.r, theme.colors.red.g, theme.colors.red.b, 0.18)
                              : (backend.paused ? Qt.rgba(theme.colors.yellow.r, theme.colors.yellow.g, theme.colors.yellow.b, 0.18)
                                                : theme.colors.selection)
                         Layout.preferredWidth: statusLabel.implicitWidth + 20
@@ -260,7 +260,7 @@ ApplicationWindow {
                             text: backend.statusText
                             font.bold: true
                             font.pixelSize: 12
-                            color: backend.recording ? theme.colors.red
+                            color: (backend.recording || backend.streaming) ? theme.colors.red
                                  : (backend.paused ? theme.colors.yellow : theme.foreground)
                         }
                     }
@@ -277,7 +277,7 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
 
                     Button {
-                        visible: backend.hasNewRecording && !backend.recording && !backend.paused
+                        visible: backend.hasNewRecording && !backend.recording && !backend.paused && !backend.streaming
                         text: qsTr("Open")
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
@@ -285,7 +285,7 @@ ApplicationWindow {
                     }
 
                     Button {
-                        visible: backend.hasNewRecording && !backend.recording && !backend.paused
+                        visible: backend.hasNewRecording && !backend.recording && !backend.paused && !backend.streaming
                         text: qsTr("Trim")
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
@@ -293,10 +293,27 @@ ApplicationWindow {
                     }
 
                     Button {
+                        id: streamButton
+                        objectName: "streamButton"
+                        text: backend.streaming ? qsTr("End Stream") : qsTr("Go Live")
+                        enabled: !backend.finalizing && !backend.recording && !backend.paused
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: {
+                            if (!backend.streaming
+                                && (backend.scene.streamKey.trim() === "" || backend.scene.streamServerUrl.trim() === "")) {
+                                settingsDialog.openForStreamSetup()
+                                return
+                            }
+                            backend.toggleStream()
+                        }
+                    }
+
+                    Button {
                         id: recordButton
                         objectName: "recordButton"
                         text: backend.recording ? qsTr("Pause") : (backend.paused ? qsTr("Resume") : qsTr("Record"))
-                        enabled: !backend.finalizing
+                        enabled: !backend.finalizing && !backend.streaming
                         highlighted: true
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
@@ -314,7 +331,7 @@ ApplicationWindow {
                         id: stopButton
                         objectName: "stopButton"
                         text: qsTr("Stop")
-                        enabled: backend.recording || backend.paused
+                        enabled: backend.recording || backend.paused || backend.streaming
                         focusPolicy: Qt.NoFocus
                         Material.roundedScale: theme.radius
                         onClicked: backend.stopRecording()
@@ -1401,7 +1418,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        title: qsTr("Recording in Progress")
+        title: backend.streaming ? qsTr("Live Stream in Progress") : qsTr("Recording in Progress")
         Material.roundedScale: theme.radius
 
         background: Rectangle {
@@ -1423,7 +1440,9 @@ ApplicationWindow {
 
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Stop recording before quitting so your MP4 file is finalized safely.")
+                    text: backend.streaming
+                        ? qsTr("End the live stream before quitting so your broadcast and backup close cleanly.")
+                        : qsTr("Stop recording before quitting so your MP4 file is finalized safely.")
                     wrapMode: Text.Wrap
                 }
 
@@ -1433,14 +1452,14 @@ ApplicationWindow {
                     Item { Layout.fillWidth: true }
 
                     Button {
-                        text: qsTr("Keep Recording")
+                        text: backend.streaming ? qsTr("Keep Streaming") : qsTr("Keep Recording")
                         Material.roundedScale: theme.radius
                         onClicked: quitDialog.close()
                     }
 
                     Button {
                         id: stopAndQuitBtn
-                        text: qsTr("Stop & Save")
+                        text: backend.streaming ? qsTr("End Stream") : qsTr("Stop & Save")
                         highlighted: true
                         Material.roundedScale: theme.radius
                         onClicked: {

@@ -6,6 +6,7 @@ import QtQuick.Layouts
 Dialog {
     id: dlg
     required property bool rightToLeft
+    property bool showStreamKey: false
 
     objectName: "settingsDialog"
     anchors.centerIn: Overlay.overlay
@@ -13,6 +14,11 @@ Dialog {
     focus: true
     title: qsTr("Studio Settings")
     Material.roundedScale: theme.radius
+
+    function openForStreamSetup() {
+        open()
+        streamKeyField.forceActiveFocus()
+    }
 
     background: Rectangle {
         color: theme.background
@@ -160,6 +166,131 @@ Dialog {
                 }
             }
 
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                Layout.topMargin: 4
+                color: theme.colors.selection
+            }
+
+            Label {
+                text: qsTr("Live Stream (RTMP / RTMPS)")
+                font.pixelSize: 12
+                font.bold: true
+                color: theme.colors.muted
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Label {
+                    Layout.preferredWidth: 120
+                    text: qsTr("Service")
+                }
+
+                ComboBox {
+                    objectName: "streamServiceCombo"
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    model: [
+                        { label: qsTr("Substack Live (Mux)"), id: "substack" },
+                        { label: qsTr("Custom RTMP"), id: "custom" }
+                    ]
+                    textRole: "label"
+                    valueRole: "id"
+                    currentIndex: backend.scene.streamService === "custom" ? 1 : 0
+                    onActivated: {
+                        const svc = String(currentValue)
+                        backend.scene.setStreamService(svc)
+                        if (svc === "substack" && streamServerField.text.trim() === "")
+                            backend.scene.setStreamServerUrl("rtmps://global-live.mux.com:443/app")
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Label {
+                    Layout.preferredWidth: 120
+                    text: qsTr("Server URL")
+                }
+
+                TextField {
+                    id: streamServerField
+                    objectName: "streamServerField"
+                    Layout.fillWidth: true
+                    text: backend.scene.streamServerUrl
+                    placeholderText: "rtmps://global-live.mux.com:443/app"
+                    selectByMouse: true
+                    onEditingFinished: backend.scene.setStreamServerUrl(text)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Label {
+                    Layout.preferredWidth: 120
+                    text: qsTr("Stream Key")
+                }
+
+                TextField {
+                    id: streamKeyField
+                    objectName: "streamKeyField"
+                    Layout.fillWidth: true
+                    text: backend.scene.streamKey
+                    placeholderText: qsTr("Paste Substack / RTMP stream key")
+                    echoMode: dlg.showStreamKey ? TextInput.Normal : TextInput.Password
+                    selectByMouse: true
+                    onEditingFinished: backend.scene.setStreamKey(text)
+                }
+
+                Button {
+                    text: dlg.showStreamKey ? qsTr("Hide") : qsTr("Show")
+                    Material.roundedScale: theme.radius
+                    onClicked: dlg.showStreamKey = !dlg.showStreamKey
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Label {
+                    Layout.preferredWidth: 120
+                    text: qsTr("Stream Bitrate")
+                }
+
+                ComboBox {
+                    objectName: "streamBitrateCombo"
+                    Layout.fillWidth: true
+                    Material.roundedScale: theme.radius
+                    model: [
+                        { label: qsTr("2500 kbps (720p)"), kbps: 2500 },
+                        { label: qsTr("3500 kbps (720p60)"), kbps: 3500 },
+                        { label: qsTr("4500 kbps (1080p — Recommended)"), kbps: 4500 },
+                        { label: qsTr("6000 kbps (1080p60)"), kbps: 6000 }
+                    ]
+                    textRole: "label"
+                    valueRole: "kbps"
+                    currentIndex: backend.scene.streamBitrateKbps <= 2500 ? 0
+                                : (backend.scene.streamBitrateKbps <= 3500 ? 1
+                                : (backend.scene.streamBitrateKbps >= 6000 ? 3 : 2))
+                    onActivated: backend.scene.setStreamBitrateKbps(Number(currentValue))
+                }
+            }
+
+            CheckBox {
+                objectName: "streamBackupCheck"
+                text: qsTr("Save local MP4 backup while streaming")
+                checked: backend.scene.streamRecordBackup
+                onToggled: backend.scene.setStreamRecordBackup(checked)
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
@@ -170,7 +301,11 @@ Dialog {
                     text: qsTr("Close")
                     highlighted: true
                     Material.roundedScale: theme.radius
-                    onClicked: dlg.close()
+                    onClicked: {
+                        backend.scene.setStreamServerUrl(streamServerField.text)
+                        backend.scene.setStreamKey(streamKeyField.text)
+                        dlg.close()
+                    }
                     contentItem: Label {
                         text: closeSettingsBtn.text
                         font: closeSettingsBtn.font

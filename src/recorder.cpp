@@ -133,6 +133,136 @@ QString Recorder::formattedDuration() const {
         .arg(s, 2, 10, QLatin1Char('0'));
 }
 
+QString Recorder::buildRtmpTarget(const QString &serverUrl, const QString &streamKey) {
+    QString url = serverUrl.trimmed();
+    QString key = streamKey.trimmed();
+    if (url.isEmpty() || key.isEmpty())
+        return {};
+    const QString lower = url.toLower();
+    if (!lower.startsWith(QLatin1String("rtmp://")) && !lower.startsWith(QLatin1String("rtmps://")))
+        return {};
+    for (const QChar c : url) {
+        if (c.isSpace() || c.unicode() < 32)
+            return {};
+    }
+    for (const QChar c : key) {
+        if (c.isSpace() || c.unicode() < 32)
+            return {};
+    }
+    while (url.endsWith(QLatin1Char('/')))
+        url.chop(1);
+    while (key.startsWith(QLatin1Char('/')))
+        key.remove(0, 1);
+    if (key.isEmpty())
+        return {};
+    return url + QLatin1Char('/') + key;
+}
+
+QString Recorder::redactSecret(const QString &text, const QString &secret) {
+    if (secret.isEmpty() || text.isEmpty())
+        return text;
+    QString out = text;
+    out.replace(secret, QStringLiteral("[REDACTED]"));
+    return out;
+}
+
+QStringList Recorder::buildFfmpegArgs(const QString &videoPipePath, const QString &audioPipePath, int width, int height,
+                                      int fps, bool useVaapi, OutputMode mode, const QString &partPath,
+                                      const QString &rtmpTarget, int videoBitrateKbps) {
+    const int bitrate = std::clamp(videoBitrateKbps, 1500, 8000);
+    const int gop = fps * 2;
+    const QString bitrateArg = QStringLiteral("%1k").arg(bitrate);
+    const QString bufsizeArg = QStringLiteral("%1k").arg(bitrate * 2);
+
+    QStringList args;
+    args << QStringLiteral("-y") << QStringLiteral("-hide_banner") << QStringLiteral("-loglevel") << QStringLiteral("error");
+    if (useVaapi) {
+        args << QStringLiteral("-init_hw_device") << QStringLiteral("vaapi=va:/dev/dri/renderD128")
+             << QStringLiteral("-filter_hw_device") << QStringLiteral("va");
+    }
+    args << QStringLiteral("-f") << QStringLiteral("rawvideo")
+         << QStringLiteral("-pix_fmt") << QStringLiteral("bgra")
+         << QStringLiteral("-s") << QStringLiteral("%1x%2").arg(width).arg(height)
+         << QStringLiteral("-r") << QString::number(fps)
+         << QStringLiteral("-i") << videoPipePath
+         << QStringLiteral("-f") << QStringLiteral("f32le")
+         << QStringLiteral("-ar") << QStringLiteral("48000")
+         << QStringLiteral("-ac") << QStringLiteral("2")
+         << QStringLiteral("-i") << audioPipePath;
+
+    if (mode == RecordOnly) {
+        if (useVaapi) {
+            args << QStringLiteral("-vf") << QStringLiteral("format=nv12,hwupload")
+                 << QStringLiteral("-c:v") << QStringLiteral("h264_vaapi")
+                 << QStringLiteral("-qp") << QStringLiteral("20");
+        } else {
+            args << QStringLiteral("-c:v") << QStringLiteral("libx264")
+                 << QStringLiteral("-preset") << QStringLiteral("veryfast")
+                 << QStringLiteral("-crf") << QStringLiteral("20")
+                 << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
+        }
+        args << QStringLiteral("-c:a") << QStringLiteral("aac")
+             << QStringLiteral("-b:a") << QStringLiteral("320k")
+             << QStringLiteral("-ar") << QStringLiteral("48000")
+             << QStringLiteral("-ac") << QStringLiteral("2")
+             << QStringLiteral("-movflags") << QStringLiteral("+frag_keyframe+empty_moov+default_base_moof")
+             << QStringLiteral("-f") << QStringLiteral("mp4")
+             << partPath;
+        return args;
+    }
+
+    // Live RTMP/RTMPS (Substack/Mux compliant: H.264 CBR, 2-second keyframes, AAC-LC 160k 48kHz stereo).
+    if (useVaapi) {
+        args << QStringLiteral("-vf") << QStringLiteral("format=nv12,hwupload")
+             << QStringLiteral("-c:v") << QStringLiteral("h264_vaapi")
+             << QStringLiteral("-rc_mode") << QStringLiteral("CBR")
+             << QStringLiteral("-b:v") << bitrateArg
+             << QStringLiteral("-maxrate") << bitrateArg
+             << QStringLiteral("-bufsize") << bufsizeArg
+             << QStringLiteral("-g") << QString::number(gop);
+    } else {
+        args << QStringLiteral("-c:v") << QStringLiteral("libx264")
+             << QStringLiteral("-preset") << QStringLiteral("veryfast")
+             << QStringLiteral("-tune") << QStringLiteral("zerolatency")
+             << QStringLiteral("-profile:v") << QStringLiteral("high")
+             << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p")
+             << QStringLiteral("-b:v") << bitrateArg
+             << QStringLiteral("-minrate") << bitrateArg
+             << QStringLiteral("-maxrate") << bitrateArg
+             << QStringLiteral("-bufsize") << bufsizeArg
+             << QStringLiteral("-g") << QString::number(gop)
+             << QStringLiteral("-keyint_min") << QString::number(gop)
+             << QStringLiteral("-sc_threshold") << QStringLiteral("0");
+    }
+
+    args << QStringLiteral("-c:a") << QStringLiteral("aac")
+         << QStringLiteral("-b:a") << QStringLiteral("160k")
+         << QStringLiteral("-ar") << QStringLiteral("48000")
+         << QStringLiteral("-ac") << QStringLiteral("2");
+
+    if (mode == StreamOnly) {
+        args << QStringLiteral("-f") << QStringLiteral("flv")
+             << rtmpTarget;
+    } else {
+        // Simultaneous RTMP live stream + local fragmented MP4 backup with zero double-encoding.
+        auto escapeTee = [](QString s) {
+            s.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+            s.replace(QLatin1Char('|'), QStringLiteral("\\|"));
+            s.replace(QLatin1Char('['), QStringLiteral("\\["));
+            s.replace(QLatin1Char(']'), QStringLiteral("\\]"));
+            return s;
+        };
+        const QString teeSpec = QStringLiteral("[f=flv:onfail=ignore]%1|[f=mp4:movflags=+frag_keyframe+empty_moov+default_base_moof]%2")
+                                    .arg(escapeTee(rtmpTarget), escapeTee(partPath));
+        args << QStringLiteral("-map") << QStringLiteral("0:v")
+             << QStringLiteral("-map") << QStringLiteral("1:a")
+             << QStringLiteral("-flags") << QStringLiteral("+global_header")
+             << QStringLiteral("-f") << QStringLiteral("tee")
+             << teeSpec;
+    }
+    return args;
+}
+
 bool Recorder::start(const QString &outputDir, int width, int height, int fps, const QString &encoderPref,
                      int targetLufs) {
     if (m_state != Idle)
@@ -144,6 +274,9 @@ bool Recorder::start(const QString &outputDir, int width, int height, int fps, c
         return false;
     }
 
+    m_outputMode = RecordOnly;
+    m_rtmpTarget.clear();
+    m_streamKey.clear();
     m_outputDir = outputDir.isEmpty() ? (QDir::homePath() + QStringLiteral("/Videos")) : outputDir;
     if (!QDir().mkpath(m_outputDir)) {
         finishWithError(tr("Could not create output folder: %1").arg(m_outputDir));
@@ -163,6 +296,88 @@ bool Recorder::start(const QString &outputDir, int width, int height, int fps, c
     const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
     m_finalPath = m_outputDir + QStringLiteral("/omacast-%1.mp4").arg(stamp);
     m_partPath = m_outputDir + QStringLiteral("/.omacast-%1.part.mp4").arg(stamp);
+
+    const QString runtimeBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    m_fifoDir = std::make_unique<QTemporaryDir>(
+        (runtimeBase.isEmpty() ? QDir::tempPath() : runtimeBase) + QStringLiteral("/omacast-rec-XXXXXX"));
+    if (!m_fifoDir->isValid()) {
+        finishWithError(tr("Could not create temporary recording pipes."));
+        return false;
+    }
+    ::chmod(m_fifoDir->path().toUtf8().constData(), 0700);
+
+    m_videoPipePath = m_fifoDir->filePath(QStringLiteral("video.pipe"));
+    m_audioPipePath = m_fifoDir->filePath(QStringLiteral("audio.pipe"));
+    if (::mkfifo(m_videoPipePath.toUtf8().constData(), 0600) != 0
+        || ::mkfifo(m_audioPipePath.toUtf8().constData(), 0600) != 0) {
+        finishWithError(tr("Could not initialize recording named pipes."));
+        return false;
+    }
+
+    const bool wantVaapi = (m_encoderPref == QLatin1String("vaapi"))
+                        || (m_encoderPref == QLatin1String("auto") && QFileInfo::exists(QStringLiteral("/dev/dri/renderD128")));
+
+    if (!launchFfmpeg(wantVaapi))
+        return false;
+
+    m_accumulatedUs = 0;
+    m_framesSubmitted = 0;
+    m_segmentTimer.start();
+    m_state = Recording;
+    m_locker = std::make_unique<QEventLoopLocker>();
+    m_tickTimer.start();
+    m_clockDisplayTimer.start();
+
+    emit stateChanged();
+    emit elapsedChanged();
+    return true;
+}
+
+bool Recorder::startStream(const QString &serverUrl, const QString &streamKey, int width, int height, int fps,
+                           const QString &encoderPref, int videoBitrateKbps, bool recordBackup,
+                           const QString &outputDir, int targetLufs) {
+    if (m_state != Idle)
+        return false;
+
+    const QString ffmpegBin = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    if (ffmpegBin.isEmpty()) {
+        finishWithError(tr("FFmpeg was not found in PATH."));
+        return false;
+    }
+
+    const QString target = buildRtmpTarget(serverUrl, streamKey);
+    if (target.isEmpty()) {
+        finishWithError(tr("Enter a valid RTMP/RTMPS server URL and stream key in Studio Settings."));
+        return false;
+    }
+
+    m_outputMode = recordBackup ? StreamAndRecord : StreamOnly;
+    m_rtmpTarget = target;
+    m_streamKey = streamKey.trimmed();
+    m_videoBitrateKbps = std::clamp(videoBitrateKbps, 1500, 8000);
+    m_partPath.clear();
+    m_finalPath.clear();
+
+    if (recordBackup) {
+        m_outputDir = outputDir.isEmpty() ? (QDir::homePath() + QStringLiteral("/Videos")) : outputDir;
+        if (!QDir().mkpath(m_outputDir)) {
+            finishWithError(tr("Could not create output folder: %1").arg(m_outputDir));
+            return false;
+        }
+        const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss"));
+        m_finalPath = m_outputDir + QStringLiteral("/omacast-live-%1.mp4").arg(stamp);
+        m_partPath = m_outputDir + QStringLiteral("/.omacast-live-%1.part.mp4").arg(stamp);
+    }
+
+    m_width = std::clamp(width, 640, 3840) & ~1;
+    m_height = std::clamp(height, 360, 2160) & ~1;
+    m_fps = (fps <= 30) ? 30 : 60;
+    m_encoderPref = encoderPref;
+    m_targetLufs = normalizeTargetLufs(targetLufs);
+    m_activeLoudnormFilter.clear();
+    m_retriedSoftware = false;
+    m_errorMessage.clear();
+    emit errorChanged();
 
     const QString runtimeBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
     m_fifoDir = std::make_unique<QTemporaryDir>(
@@ -253,47 +468,14 @@ bool Recorder::launchFfmpeg(bool useVaapi) {
     });
     connect(m_ffmpeg, &QProcess::finished, this, &Recorder::onCaptureProcessFinished);
 
-    QStringList args;
-    args << QStringLiteral("-y") << QStringLiteral("-hide_banner") << QStringLiteral("-loglevel") << QStringLiteral("error");
-    if (useVaapi) {
-        args << QStringLiteral("-init_hw_device") << QStringLiteral("vaapi=va:/dev/dri/renderD128")
-             << QStringLiteral("-filter_hw_device") << QStringLiteral("va");
-    }
-    args << QStringLiteral("-f") << QStringLiteral("rawvideo")
-         << QStringLiteral("-pix_fmt") << QStringLiteral("bgra")
-         << QStringLiteral("-s") << QStringLiteral("%1x%2").arg(m_width).arg(m_height)
-         << QStringLiteral("-r") << QString::number(m_fps)
-         << QStringLiteral("-i") << m_videoPipePath
-         << QStringLiteral("-f") << QStringLiteral("f32le")
-         << QStringLiteral("-ar") << QStringLiteral("48000")
-         << QStringLiteral("-ac") << QStringLiteral("2")
-         << QStringLiteral("-i") << m_audioPipePath;
-
-    if (useVaapi) {
-        args << QStringLiteral("-vf") << QStringLiteral("format=nv12,hwupload")
-             << QStringLiteral("-c:v") << QStringLiteral("h264_vaapi")
-             << QStringLiteral("-qp") << QStringLiteral("20");
-    } else {
-        args << QStringLiteral("-c:v") << QStringLiteral("libx264")
-             << QStringLiteral("-preset") << QStringLiteral("veryfast")
-             << QStringLiteral("-crf") << QStringLiteral("20")
-             << QStringLiteral("-pix_fmt") << QStringLiteral("yuv420p");
-    }
-
-    args << QStringLiteral("-c:a") << QStringLiteral("aac")
-         << QStringLiteral("-b:a") << QStringLiteral("320k")
-         << QStringLiteral("-ar") << QStringLiteral("48000")
-         << QStringLiteral("-ac") << QStringLiteral("2")
-         << QStringLiteral("-movflags") << QStringLiteral("+frag_keyframe+empty_moov+default_base_moof")
-         << QStringLiteral("-f") << QStringLiteral("mp4")
-         << m_partPath;
-
+    const QStringList args = buildFfmpegArgs(m_videoPipePath, m_audioPipePath, m_width, m_height, m_fps, useVaapi,
+                                             m_outputMode, m_partPath, m_rtmpTarget, m_videoBitrateKbps);
     m_ffmpeg->start(QStringLiteral("ffmpeg"), args);
     return true;
 }
 
 void Recorder::pause() {
-    if (m_state != Recording)
+    if (m_state != Recording || m_outputMode != RecordOnly)
         return;
     m_accumulatedUs += m_segmentTimer.nsecsElapsed() / 1000LL;
     m_segmentTimer.invalidate();
@@ -438,13 +620,14 @@ void Recorder::onCaptureProcessFinished(int exitCode, QProcess::ExitStatus exitS
     if (m_state == Idle)
         return;
 
-    // Auto-fallback to software x264 if VA-API failed immediately while recording.
+    // Auto-fallback to software x264 if VA-API failed immediately while recording/streaming.
     if (m_usingVaapi && m_encoderPref == QLatin1String("auto") && !m_retriedSoftware && m_state == Recording
         && (exitCode != 0 || exitStatus != QProcess::NormalExit) && m_framesSubmitted < 15) {
         m_retriedSoftware = true;
         stopWritersAndClosePipes(true);
         joinWriters();
-        QFile::remove(m_partPath);
+        if (!m_partPath.isEmpty())
+            QFile::remove(m_partPath);
         if (launchFfmpeg(false)) {
             emit stateChanged();
             return;
@@ -454,11 +637,34 @@ void Recorder::onCaptureProcessFinished(int exitCode, QProcess::ExitStatus exitS
     stopWritersAndClosePipes(exitCode != 0);
     joinWriters();
 
-    if (exitCode != 0 || exitStatus != QProcess::NormalExit || !QFileInfo::exists(m_partPath)) {
-        const QString err = m_ffmpegStderr.isEmpty() ? tr("FFmpeg encoding failed.") : QString::fromUtf8(m_ffmpegStderr).trimmed();
-        finishWithError(err);
+    if (m_outputMode == StreamOnly) {
+        if (exitCode != 0 || exitStatus != QProcess::NormalExit) {
+            const QString rawErr = m_ffmpegStderr.isEmpty()
+                                       ? tr("Live stream disconnected.")
+                                       : QString::fromUtf8(m_ffmpegStderr).trimmed();
+            finishWithError(redactSecret(rawErr, m_streamKey));
+            return;
+        }
+        m_state = Idle;
+        m_outputMode = RecordOnly;
+        m_activeEncoderLabel.clear();
+        m_locker.reset();
+        cleanupRuntime();
+        emit stateChanged();
+        emit streamEnded();
         return;
     }
+
+    if (exitCode != 0 || exitStatus != QProcess::NormalExit || !QFileInfo::exists(m_partPath)) {
+        const QString rawErr = m_ffmpegStderr.isEmpty()
+                                   ? (m_outputMode == StreamAndRecord ? tr("Live stream disconnected.") : tr("FFmpeg encoding failed."))
+                                   : QString::fromUtf8(m_ffmpegStderr).trimmed();
+        finishWithError(redactSecret(rawErr, m_streamKey));
+        return;
+    }
+
+    if (m_outputMode == StreamAndRecord)
+        emit streamEnded();
 
     if (m_state != Finalizing) {
         m_state = Finalizing;
@@ -622,6 +828,7 @@ void Recorder::onRemuxProcessFinished(int exitCode, QProcess::ExitStatus exitSta
     m_activeLoudnormFilter.clear();
     m_lastRecordingPath = m_finalPath;
     m_state = Idle;
+    m_outputMode = RecordOnly;
     m_activeEncoderLabel.clear();
     m_locker.reset();
     cleanupRuntime();
@@ -637,6 +844,7 @@ void Recorder::finishWithError(const QString &message) {
     stopWritersAndClosePipes(true);
     joinWriters();
     m_state = Idle;
+    m_outputMode = RecordOnly;
     m_activeEncoderLabel.clear();
     m_errorMessage = message;
     m_locker.reset();
@@ -649,4 +857,6 @@ void Recorder::finishWithError(const QString &message) {
 
 void Recorder::cleanupRuntime() {
     m_fifoDir.reset();
+    m_rtmpTarget.clear();
+    m_streamKey.clear();
 }

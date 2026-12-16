@@ -97,6 +97,11 @@ class SceneModel : public QAbstractListModel {
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY settingsChanged)
     Q_PROPERTY(QString encoder READ encoder WRITE setEncoder NOTIFY settingsChanged)
     Q_PROPERTY(int targetLufs READ targetLufs WRITE setTargetLufs NOTIFY settingsChanged)
+    Q_PROPERTY(QString streamService READ streamService WRITE setStreamService NOTIFY settingsChanged)
+    Q_PROPERTY(QString streamServerUrl READ streamServerUrl WRITE setStreamServerUrl NOTIFY settingsChanged)
+    Q_PROPERTY(QString streamKey READ streamKey WRITE setStreamKey NOTIFY settingsChanged)
+    Q_PROPERTY(int streamBitrateKbps READ streamBitrateKbps WRITE setStreamBitrateKbps NOTIFY settingsChanged)
+    Q_PROPERTY(bool streamRecordBackup READ streamRecordBackup WRITE setStreamRecordBackup NOTIFY settingsChanged)
 
 public:
     enum SourceType {
@@ -187,6 +192,18 @@ public:
     Q_INVOKABLE void setEncoder(const QString &encoder);
     int targetLufs() const { return m_targetLufs; }
     Q_INVOKABLE void setTargetLufs(int lufs);
+    QString streamService() const { return m_streamService; }
+    Q_INVOKABLE void setStreamService(const QString &service);
+    QString streamServerUrl() const { return m_streamServerUrl; }
+    Q_INVOKABLE void setStreamServerUrl(const QString &url);
+    QString streamKey() const { return m_streamKey; }
+    Q_INVOKABLE void setStreamKey(const QString &key);
+    int streamBitrateKbps() const { return m_streamBitrateKbps; }
+    Q_INVOKABLE void setStreamBitrateKbps(int kbps);
+    bool streamRecordBackup() const { return m_streamRecordBackup; }
+    Q_INVOKABLE void setStreamRecordBackup(bool enabled);
+
+    static QString substackMuxUrl() { return QStringLiteral("rtmps://global-live.mux.com:443/app"); }
 
     const QVector<SourceItem> &sources() const { return m_sources; }
     int indexById(const QString &id) const;
@@ -265,6 +282,11 @@ private:
     int m_fps = 60;
     QString m_encoder = QStringLiteral("auto");
     int m_targetLufs = -14;
+    QString m_streamService = QStringLiteral("substack");
+    QString m_streamServerUrl = QStringLiteral("rtmps://global-live.mux.com:443/app");
+    QString m_streamKey;
+    int m_streamBitrateKbps = 4500;
+    bool m_streamRecordBackup = true;
 };
 
 class AudioSourcesProxyModel : public QSortFilterProxyModel {

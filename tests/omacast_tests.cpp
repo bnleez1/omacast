@@ -760,6 +760,82 @@ private slots:
         QVERIFY(Recorder::buildLoudnormFilter("not json", -14).isEmpty());
     }
 
+    void streamSettingsPersistAndRestrictPermissions() {
+        QTemporaryDir dir;
+        {
+            SceneModel model(dir.path());
+            QCOMPARE(model.streamService(), QStringLiteral("substack"));
+            QCOMPARE(model.streamServerUrl(), SceneModel::substackMuxUrl());
+            QCOMPARE(model.streamBitrateKbps(), 4500);
+            QCOMPARE(model.streamRecordBackup(), true);
+
+            model.setStreamService(QStringLiteral("custom"));
+            model.setStreamServerUrl(QStringLiteral("rtmps://global-live.mux.com:443/app/"));
+            model.setStreamKey(QStringLiteral("mux_secret_key_12345"));
+            model.setStreamBitrateKbps(6000);
+            model.setStreamRecordBackup(false);
+        }
+
+        const QString cfgPath = dir.path() + QStringLiteral("/studio.json");
+        QVERIFY(QFileInfo::exists(cfgPath));
+        const QFile::Permissions perms = QFileInfo(cfgPath).permissions();
+        QVERIFY(!(perms & QFileDevice::ReadGroup));
+        QVERIFY(!(perms & QFileDevice::ReadOther));
+
+        SceneModel reloaded(dir.path());
+        QCOMPARE(reloaded.streamService(), QStringLiteral("custom"));
+        QCOMPARE(reloaded.streamServerUrl(), QStringLiteral("rtmps://global-live.mux.com:443/app/"));
+        QCOMPARE(reloaded.streamKey(), QStringLiteral("mux_secret_key_12345"));
+        QCOMPARE(reloaded.streamBitrateKbps(), 6000);
+        QCOMPARE(reloaded.streamRecordBackup(), false);
+    }
+
+    void rtmpTargetValidationAndSecretRedaction() {
+        QCOMPARE(Recorder::buildRtmpTarget(QStringLiteral("rtmps://global-live.mux.com:443/app/"),
+                                           QStringLiteral("/abc-123")),
+                 QStringLiteral("rtmps://global-live.mux.com:443/app/abc-123"));
+        QCOMPARE(Recorder::buildRtmpTarget(QStringLiteral("rtmp://global-live.mux.com:5222/app"),
+                                           QStringLiteral("mykey")),
+                 QStringLiteral("rtmp://global-live.mux.com:5222/app/mykey"));
+        QVERIFY(Recorder::buildRtmpTarget(QStringLiteral("https://example.com/app"), QStringLiteral("key")).isEmpty());
+        QVERIFY(Recorder::buildRtmpTarget(QStringLiteral("rtmps://global-live.mux.com:443/app"), QString()).isEmpty());
+        QVERIFY(Recorder::buildRtmpTarget(QStringLiteral("rtmps://global-live.mux.com:443/app"),
+                                          QStringLiteral("bad key")).isEmpty());
+
+        const QString err = QStringLiteral("Connection failed to rtmps://global-live.mux.com:443/app/super_secret_99");
+        const QString redacted = Recorder::redactSecret(err, QStringLiteral("super_secret_99"));
+        QVERIFY(!redacted.contains(QStringLiteral("super_secret_99")));
+        QVERIFY(redacted.contains(QStringLiteral("[REDACTED]")));
+    }
+
+    void rtmpFfmpegArgsBuildCorrectly() {
+        const QString target = QStringLiteral("rtmps://global-live.mux.com:443/app/livekey");
+        const QStringList x264Stream = Recorder::buildFfmpegArgs(
+            QStringLiteral("/tmp/v.pipe"), QStringLiteral("/tmp/a.pipe"), 1920, 1080, 30, false,
+            Recorder::StreamOnly, QString(), target, 4500);
+        QVERIFY(x264Stream.contains(QStringLiteral("libx264")));
+        QVERIFY(x264Stream.contains(QStringLiteral("zerolatency")));
+        QVERIFY(x264Stream.contains(QStringLiteral("4500k")));
+        QVERIFY(x264Stream.contains(QStringLiteral("9000k")));
+        const int gIdx = x264Stream.indexOf(QStringLiteral("-g"));
+        QVERIFY(gIdx > 0 && x264Stream.value(gIdx + 1) == QStringLiteral("60"));
+        QVERIFY(x264Stream.contains(QStringLiteral("160k")));
+        QVERIFY(x264Stream.contains(QStringLiteral("flv")));
+        QCOMPARE(x264Stream.last(), target);
+
+        const QStringList vaapiTee = Recorder::buildFfmpegArgs(
+            QStringLiteral("/tmp/v.pipe"), QStringLiteral("/tmp/a.pipe"), 1920, 1080, 60, true,
+            Recorder::StreamAndRecord, QStringLiteral("/tmp/backup.part.mp4"), target, 6000);
+        QVERIFY(vaapiTee.contains(QStringLiteral("h264_vaapi")));
+        QVERIFY(vaapiTee.contains(QStringLiteral("CBR")));
+        const int gIdx60 = vaapiTee.indexOf(QStringLiteral("-g"));
+        QVERIFY(gIdx60 > 0 && vaapiTee.value(gIdx60 + 1) == QStringLiteral("120"));
+        QVERIFY(vaapiTee.contains(QStringLiteral("+global_header")));
+        QVERIFY(vaapiTee.contains(QStringLiteral("tee")));
+        QVERIFY(vaapiTee.last().contains(QStringLiteral("[f=flv:onfail=ignore]")));
+        QVERIFY(vaapiTee.last().contains(QStringLiteral("/tmp/backup.part.mp4")));
+    }
+
     void recorderRecordsPausesResumesAndVerifiesWithFfprobe() {
         if (QStandardPaths::findExecutable(QStringLiteral("ffmpeg")).isEmpty()
             || QStandardPaths::findExecutable(QStringLiteral("ffprobe")).isEmpty()) {
@@ -1094,18 +1170,34 @@ private slots:
         QCOMPARE(recordButton->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
 
+        auto *streamButton = item(window->contentItem(), "streamButton");
+        QVERIFY(streamButton);
+        QVERIFY(streamButton->property("enabled").toBool());
+
+        auto *settingsDlg = window->findChild<QObject *>("settingsDialog");
+        QVERIFY(settingsDlg);
+
+        // Clicking Go Live without a stream key opens Studio Settings directly.
+        QMetaObject::invokeMethod(streamButton, "clicked");
+        QTRY_VERIFY(settingsDlg->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settingsDlg->property("visible").toBool());
+
         auto *loudnessBadge = item(window->contentItem(), "loudnessBadge");
         QVERIFY(loudnessBadge);
         QCOMPARE(loudnessBadge->property("text").toString(), QStringLiteral("-14 LUFS"));
 
-        // Ctrl+, opens Studio Settings (showing Audio Loudness), Escape closes it.
-        auto *settingsDlg = window->findChild<QObject *>("settingsDialog");
-        QVERIFY(settingsDlg);
+        // Ctrl+, opens Studio Settings (showing Audio Loudness and Live Stream), Escape closes it.
         QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
         QTRY_VERIFY(settingsDlg->property("opened").toBool());
         auto *loudnessCombo = settingsDlg->findChild<QObject *>("loudnessCombo");
         QVERIFY(loudnessCombo);
         QCOMPARE(loudnessCombo->property("currentIndex").toInt(), 0);
+        QVERIFY(settingsDlg->findChild<QObject *>("streamServiceCombo"));
+        QVERIFY(settingsDlg->findChild<QObject *>("streamServerField"));
+        QVERIFY(settingsDlg->findChild<QObject *>("streamKeyField"));
+        QVERIFY(settingsDlg->findChild<QObject *>("streamBitrateCombo"));
+        QVERIFY(settingsDlg->findChild<QObject *>("streamBackupCheck"));
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!settingsDlg->property("visible").toBool());
 
