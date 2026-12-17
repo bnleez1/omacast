@@ -149,6 +149,36 @@ ApplicationWindow {
         return deviceId
     }
 
+    function inspectorWorkspaceModel(deviceId, currentWs) {
+        void translator.language
+        const list = [{ id: 0, name: qsTr("Current (No Switch)") }]
+        let targetMon = deviceId
+        if (!targetMon || targetMon === "auto_monitor")
+            targetMon = backend.autoMonitor
+        let monIdx = 0
+        for (let i = 0; i < backend.monitors.length; ++i) {
+            if (backend.monitors[i].id === targetMon) {
+                monIdx = i
+                break
+            }
+        }
+        const base = monIdx * 10
+        let hasCurrent = (currentWs <= 0)
+        for (let ws = 1; ws <= 10; ++ws) {
+            const wsId = base + ws
+            if (wsId === currentWs)
+                hasCurrent = true
+            list.push({
+                id: wsId,
+                name: base > 0 ? qsTr("Workspace %1 (ID %2)").arg(ws).arg(wsId)
+                               : qsTr("Workspace %1").arg(ws)
+            })
+        }
+        if (!hasCurrent && currentWs > 0)
+            list.push({ id: currentWs, name: qsTr("Workspace %1").arg(currentWs) })
+        return list
+    }
+
     function findComboIndex(modelList, id) {
         for (let i = 0; i < modelList.length; ++i) {
             if (modelList[i].id === id)
@@ -752,6 +782,37 @@ ApplicationWindow {
                                         valueRole: "id"
                                         currentIndex: win.findComboIndex(devModel, win.selValid ? String(win.sel.deviceId) : "")
                                         onActivated: backend.scene.setSourceProperty(win.selIndex, "deviceId", String(currentValue))
+                                    }
+                                }
+
+                                // Workspace switcher for Screen Capture
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    visible: win.selType === 0
+
+                                    Label {
+                                        text: qsTr("Workspace")
+                                        font.pixelSize: 11
+                                        color: theme.colors.muted
+                                    }
+
+                                    ComboBox {
+                                        Layout.fillWidth: true
+                                        Material.roundedScale: theme.radius
+                                        focusPolicy: Qt.NoFocus
+                                        readonly property var wsModel: win.inspectorWorkspaceModel(
+                                            win.selValid ? String(win.sel.deviceId) : "",
+                                            win.selValid ? Number(win.sel.workspace || 0) : 0
+                                        )
+                                        model: wsModel
+                                        textRole: "name"
+                                        valueRole: "id"
+                                        currentIndex: win.findComboIndex(wsModel, win.selValid ? Number(win.sel.workspace || 0) : 0)
+                                        onActivated: {
+                                            backend.scene.setSourceProperty(win.selIndex, "workspace", Number(currentValue))
+                                            backend.applySourceWorkspace(win.selIndex)
+                                        }
                                     }
                                 }
 

@@ -26,6 +26,7 @@ struct SourceItem {
     Type type = Type::ScreenCapture;
     QString name;
     QString deviceId;
+    int workspace = 0;
     QString filePath;
 
     bool visible = true;
@@ -122,6 +123,7 @@ public:
         TypeLabelRole,
         NameRole,
         DeviceIdRole,
+        WorkspaceRole,
         FilePathRole,
         VisibleRole,
         LockedRole,

@@ -106,6 +106,8 @@ QJsonObject SourceItem::toJson() const {
     };
     if (!reg.isEmpty())
         obj.insert("regionRect", reg);
+    if (workspace > 0)
+        obj.insert("workspace", workspace);
     return obj;
 }
 
@@ -119,6 +121,7 @@ SourceItem SourceItem::fromJson(const QJsonObject &obj) {
     item.deviceId = obj.value("deviceId").toString();
     if (item.deviceId == QLatin1String("auto_mv7"))  // id used before 0.1.0
         item.deviceId = QStringLiteral("auto_mic");
+    item.workspace = std::clamp(obj.value("workspace").toInt(0), 0, 999);
     item.filePath = obj.value("filePath").toString();
     item.visible = obj.value("visible").toBool(true);
     item.locked = obj.value("locked").toBool(false);
@@ -175,6 +178,7 @@ QVariantMap SourceItem::toVariantMap() const {
         {"typeLabel", SceneModel::typeLabel(type)},
         {"name", name},
         {"deviceId", deviceId},
+        {"workspace", workspace},
         {"filePath", filePath},
         {"visible", visible},
         {"locked", locked},
@@ -299,6 +303,7 @@ QVariant SceneModel::data(const QModelIndex &index, int role) const {
     case TypeLabelRole: return typeLabel(s.type);
     case NameRole: return s.name;
     case DeviceIdRole: return s.deviceId;
+    case WorkspaceRole: return s.workspace;
     case FilePathRole: return s.filePath;
     case VisibleRole: return s.visible;
     case LockedRole: return s.locked;
@@ -340,6 +345,7 @@ QHash<int, QByteArray> SceneModel::roleNames() const {
         {TypeLabelRole, "typeLabel"},
         {NameRole, "name"},
         {DeviceIdRole, "deviceId"},
+        {WorkspaceRole, "workspace"},
         {FilePathRole, "filePath"},
         {VisibleRole, "sourceVisible"},
         {LockedRole, "locked"},
@@ -905,6 +911,9 @@ void SceneModel::setSourceProperty(int index, const QString &key, const QVariant
         s.deviceId = value.toString();
         roles << DeviceIdRole;
         audioChanged = s.hasAudio();
+    } else if (key == QLatin1String("workspace")) {
+        s.workspace = std::clamp(value.toInt(), 0, 999);
+        roles << WorkspaceRole;
     } else if (key == QLatin1String("filePath")) {
         s.filePath = value.toString();
         roles << FilePathRole;

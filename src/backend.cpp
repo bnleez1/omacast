@@ -99,6 +99,11 @@ Backend::Backend(const QString &configDir, std::unique_ptr<FilePicker> filePicke
     });
     connect(m_filePicker.get(), &FilePicker::failed, this, &Backend::setNotice);
 
+    connect(&m_scene, &SceneModel::activeSceneChanged, this, [this]() {
+        if (m_liveStarted)
+            applyActiveSceneWorkspaces();
+    });
+
     // Seed initial placeholder/frame immediately.
     m_frameStore->frame = m_compositor.renderNow();
 }
@@ -113,13 +118,16 @@ QQuickImageProvider *Backend::createImageProvider() const {
 }
 
 void Backend::startLive() {
+    m_liveStarted = true;
     m_devices.start();
     m_wayland.start();
     m_mixer.start();
     m_compositor.startLive();
+    applyActiveSceneWorkspaces();
 }
 
 void Backend::stopLive() {
+    m_liveStarted = false;
     m_compositor.stopLive();
     m_mixer.stop();
     m_wayland.stop();
@@ -127,8 +135,52 @@ void Backend::stopLive() {
 }
 
 void Backend::setSyntheticLookMode(bool enabled) {
+    m_syntheticLookMode = enabled;
     m_mixer.setSyntheticMetering(enabled);
     m_compositor.setSyntheticPreview(enabled);
+}
+
+void Backend::setOwnScreen(const QString &connector) {
+    m_ownScreen = connector;
+    m_wayland.setAvoidOutput(connector);
+}
+
+void Backend::applySourceWorkspace(int index) {
+    const SourceItem *src = m_scene.sourceAt(index);
+    if (!src || src->type != SourceItem::Type::ScreenCapture || !src->visible || src->workspace <= 0)
+        return;
+    switchMonitorWorkspace(src->deviceId, src->workspace);
+}
+
+void Backend::applyActiveSceneWorkspaces() {
+    for (const SourceItem &src : m_scene.sources()) {
+        if (src.type == SourceItem::Type::ScreenCapture && src.visible && src.workspace > 0)
+            switchMonitorWorkspace(src.deviceId, src.workspace);
+    }
+}
+
+void Backend::switchMonitorWorkspace(const QString &monitorName, int workspaceId) {
+    if (workspaceId <= 0 || m_syntheticLookMode || qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE"))
+        return;
+    const QString hyprctl = QStandardPaths::findExecutable(QStringLiteral("hyprctl"));
+    if (hyprctl.isEmpty())
+        return;
+
+    QString targetMonitor = monitorName.trimmed();
+    if (targetMonitor.isEmpty() || targetMonitor == QLatin1String("auto_monitor"))
+        targetMonitor = m_wayland.autoMonitorId();
+
+    QString batch;
+    if (!targetMonitor.isEmpty()) {
+        batch = QStringLiteral("dispatch focusmonitor %1 ; dispatch focusworkspaceoncurrentmonitor %2")
+                    .arg(targetMonitor)
+                    .arg(workspaceId);
+        if (!m_ownScreen.isEmpty() && m_ownScreen != targetMonitor)
+            batch += QStringLiteral(" ; dispatch focusmonitor %1").arg(m_ownScreen);
+    } else {
+        batch = QStringLiteral("dispatch workspace %1").arg(workspaceId);
+    }
+    QProcess::startDetached(hyprctl, {QStringLiteral("--batch"), batch});
 }
 
 void Backend::setAccentColor(const QColor &accent) {

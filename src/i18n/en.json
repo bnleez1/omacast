@@ -263,5 +263,9 @@
   "Warm Podcast / Lecture": "Warm Podcast / Lecture",
   "Warmth (Low)": "Warmth (Low)",
   "Webcam": "Webcam",
-  "Window Capture": "Window Capture"
+  "Window Capture": "Window Capture",
+  "Workspace": "Workspace",
+  "Workspace %1": "Workspace %1",
+  "Workspace %1 (ID %2)": "Workspace %1 (ID %2)",
+  "Current (No Switch)": "Current (No Switch)"
 }

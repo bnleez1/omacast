@@ -1233,6 +1233,41 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void screenWorkspacePersists() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        {
+            SceneModel model(dir.path());
+            int screenIdx = -1;
+            for (int i = 0; i < model.count(); ++i) {
+                if (model.sourceAt(i)->type == SourceItem::Type::ScreenCapture) {
+                    screenIdx = i;
+                    break;
+                }
+            }
+            QVERIFY(screenIdx >= 0);
+            QCOMPARE(model.sourceAt(screenIdx)->workspace, 0);
+            model.setSourceProperty(screenIdx, QStringLiteral("deviceId"), QStringLiteral("HDMI-A-2"));
+            model.setSourceProperty(screenIdx, QStringLiteral("workspace"), 17);
+            QCOMPARE(model.sourceAt(screenIdx)->workspace, 17);
+            model.setSelectedIndex(screenIdx);
+            QCOMPARE(model.selectedSource().value(QStringLiteral("workspace")).toInt(), 17);
+        }
+        {
+            SceneModel reloaded(dir.path());
+            int screenIdx = -1;
+            for (int i = 0; i < reloaded.count(); ++i) {
+                if (reloaded.sourceAt(i)->type == SourceItem::Type::ScreenCapture) {
+                    screenIdx = i;
+                    break;
+                }
+            }
+            QVERIFY(screenIdx >= 0);
+            QCOMPARE(reloaded.sourceAt(screenIdx)->deviceId, QStringLiteral("HDMI-A-2"));
+            QCOMPARE(reloaded.sourceAt(screenIdx)->workspace, 17);
+        }
+    }
 };
 
 QTEST_MAIN(OmacastTests)

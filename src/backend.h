@@ -82,7 +82,8 @@ public:
 
     Q_INVOKABLE void setPreviewActive(bool active);
     Q_INVOKABLE QSize sourceFrameSize(const QString &sourceId) { return m_compositor.sourceFrameSize(sourceId); }
-    Q_INVOKABLE void setOwnScreen(const QString &connector) { m_wayland.setAvoidOutput(connector); }
+    Q_INVOKABLE void setOwnScreen(const QString &connector);
+    Q_INVOKABLE void applySourceWorkspace(int index);
     Q_INVOKABLE void toggleRecordPause();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void toggleStream();
@@ -107,6 +108,8 @@ signals:
 
 private:
     void setNotice(const QString &msg);
+    void applyActiveSceneWorkspaces();
+    void switchMonitorWorkspace(const QString &monitorName, int workspaceId);
 
     std::shared_ptr<PreviewFrameStore> m_frameStore;
     SceneModel m_scene;
@@ -123,4 +126,7 @@ private:
     double m_pendingDropY = -1.0;
     int m_frameRevision = 0;
     QString m_noticeMessage;
+    QString m_ownScreen;
+    bool m_liveStarted = false;
+    bool m_syntheticLookMode = false;
 };
