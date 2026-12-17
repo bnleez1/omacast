@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
 #include <QObject>
@@ -55,6 +56,8 @@ private:
     struct CameraSlot {
         QString deviceId;
         QImage latestFrame;
+        QElapsedTimer lastFrameAt;
+        QElapsedTimer lastRestartAt;
         std::unique_ptr<QMediaCaptureSession> session;
         std::unique_ptr<QCamera> camera;
         std::unique_ptr<QVideoSink> sink;

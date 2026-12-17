@@ -55,7 +55,9 @@ ApplicationWindow {
         }
     }
 
-    onActiveChanged: backend.setPreviewActive(active)
+    // Keep preview live while the window is visible (even unfocused on a second monitor);
+    // only pause when minimized or hidden.
+    onVisibilityChanged: backend.setPreviewActive(visibility !== Window.Hidden && visibility !== Window.Minimized)
 
     // Tell the capture side which monitor this window is on, so "Auto" picks a different one.
     readonly property string ownScreen: screen ? screen.name : ""

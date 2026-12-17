@@ -41,9 +41,10 @@ QCameraFormat pickBestCameraFormat(const QCameraDevice &dev) {
         else if (pf == QVideoFrameFormat::Format_YUYV)
             s += 300.0;
 
-        if (f.maxFrameRate() >= 29.0)
+        const double fps = f.maxFrameRate();
+        if (fps >= 29.0)
             s += 500.0;
-        else if (f.maxFrameRate() >= 24.0)
+        else if (fps >= 24.0)
             s += 250.0;
         else
             s -= 500.0;
@@ -51,11 +52,11 @@ QCameraFormat pickBestCameraFormat(const QCameraDevice &dev) {
         const QSize res = f.resolution();
         if (res.width() == 1280 && res.height() == 720)
             s += 300.0;
-        else if (res.width() == 640 && res.height() == 480)
-            s += 240.0;
         else if (res.width() == 1920 && res.height() == 1080 && pf == QVideoFrameFormat::Format_Jpeg)
-            s += 200.0;
-        return s + f.maxFrameRate();
+            s += 260.0;
+        else if (res.width() == 640 && res.height() == 480)
+            s += 100.0;
+        return s + std::min(fps, 30.0);
     };
 
     QCameraFormat best = formats.first();
@@ -331,15 +332,23 @@ void Compositor::syncSources() {
                     auto camIt = m_cameras.find(camKey);
                     if (camIt == m_cameras.end())
                         return;
+                    auto &cam = camIt.value();
+                    const qint64 minIntervalMs = (m_recording && m_scene && m_scene->fps() >= 60) ? 14 : 25;
+                    if (cam->lastFrameAt.isValid() && !cam->latestFrame.isNull() &&
+                        cam->lastFrameAt.elapsed() < minIntervalMs) {
+                        return;
+                    }
                     QImage img = frame.toImage();
                     if (!img.isNull()) {
                         if (img.format() != QImage::Format_ARGB32)
                             img = img.convertToFormat(QImage::Format_ARGB32);
-                        camIt.value()->latestFrame = img;
+                        cam->latestFrame = img;
+                        cam->lastFrameAt.restart();
                     }
                 });
         connect(slot->camera.get(), &QCamera::errorOccurred, this,
                 [this](QCamera::Error, const QString &err) { emit captureError(err); });
+        slot->lastFrameAt.start();
         m_cameras.insert(camKey, slot);
         slot->camera->start();
     }
@@ -599,6 +608,21 @@ QImage Compositor::renderNow() {
 }
 
 void Compositor::tick() {
+    if (m_live) {
+        // Watchdog: restart any camera whose V4L2 stream silently stalled (>4s without a frame).
+        for (auto it = m_cameras.begin(); it != m_cameras.end(); ++it) {
+            auto &cam = it.value();
+            if (!cam || !cam->camera || !cam->lastFrameAt.isValid())
+                continue;
+            if (cam->lastFrameAt.elapsed() > 4000 &&
+                (!cam->lastRestartAt.isValid() || cam->lastRestartAt.elapsed() > 6000)) {
+                cam->lastRestartAt.restart();
+                cam->lastFrameAt.restart();
+                cam->camera->stop();
+                cam->camera->start();
+            }
+        }
+    }
     if (!m_recording && m_previewPaused)
         return;
     renderNow();
