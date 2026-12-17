@@ -166,21 +166,35 @@ void Backend::switchMonitorWorkspace(const QString &monitorName, int workspaceId
     if (hyprctl.isEmpty())
         return;
 
+    auto safeName = [](const QString &s) {
+        QString out;
+        out.reserve(s.size());
+        for (const QChar c : s) {
+            if (c.isLetterOrNumber() || c == QLatin1Char('-') || c == QLatin1Char('_') ||
+                c == QLatin1Char('.') || c == QLatin1Char(':'))
+                out.append(c);
+        }
+        return out;
+    };
+
     QString targetMonitor = monitorName.trimmed();
     if (targetMonitor.isEmpty() || targetMonitor == QLatin1String("auto_monitor"))
         targetMonitor = m_wayland.autoMonitorId();
+    targetMonitor = safeName(targetMonitor);
+    const QString ownMonitor = safeName(m_ownScreen.trimmed());
 
-    QString batch;
+    // Omarchy's Hyprland uses Lua dispatchers via `hyprctl eval`.
+    QString code;
     if (!targetMonitor.isEmpty()) {
-        batch = QStringLiteral("dispatch focusmonitor %1 ; dispatch focusworkspaceoncurrentmonitor %2")
-                    .arg(targetMonitor)
-                    .arg(workspaceId);
-        if (!m_ownScreen.isEmpty() && m_ownScreen != targetMonitor)
-            batch += QStringLiteral(" ; dispatch focusmonitor %1").arg(m_ownScreen);
+        code = QStringLiteral("hl.dispatch(hl.dsp.focus({ monitor = '%1' })); hl.dispatch(hl.dsp.focus({ workspace = '%2' }))")
+                   .arg(targetMonitor)
+                   .arg(workspaceId);
+        if (!ownMonitor.isEmpty() && ownMonitor != targetMonitor)
+            code += QStringLiteral("; hl.dispatch(hl.dsp.focus({ monitor = '%1' }))").arg(ownMonitor);
     } else {
-        batch = QStringLiteral("dispatch workspace %1").arg(workspaceId);
+        code = QStringLiteral("hl.dispatch(hl.dsp.focus({ workspace = '%1' }))").arg(workspaceId);
     }
-    QProcess::startDetached(hyprctl, {QStringLiteral("--batch"), batch});
+    QProcess::startDetached(hyprctl, {QStringLiteral("eval"), code});
 }
 
 void Backend::setAccentColor(const QColor &accent) {
