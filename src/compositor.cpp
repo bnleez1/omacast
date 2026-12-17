@@ -172,6 +172,7 @@ void Compositor::stopLive() {
             cam->camera->stop();
     }
     m_cameras.clear();
+    m_cameraSourceDevice.clear();
     for (auto &m : m_media) {
         if (m->player)
             m->player->stop();
@@ -226,8 +227,11 @@ void Compositor::syncSources() {
     }
 
     QVector<CaptureTargetSpec> waylandTargets;
-    QSet<QString> wantedCameras;
+    QHash<QString, QCameraDevice> wantedCameraDevices;
+    QHash<QString, QString> cameraSourceDevice;
     QSet<QString> wantedMedia;
+
+    const QList<QCameraDevice> availableCameras = QMediaDevices::videoInputs();
 
     for (const SourceItem &s : m_scene->sources()) {
         if (!s.visible)
@@ -236,48 +240,21 @@ void Compositor::syncSources() {
         if (s.type == SourceItem::Type::ScreenCapture || s.type == SourceItem::Type::WindowCapture) {
             waylandTargets.append({s.id, static_cast<int>(s.type), s.deviceId, s.regionRect});
         } else if (s.type == SourceItem::Type::CameraCapture) {
-            wantedCameras.insert(s.id);
             const QString resolvedCam = m_devices ? m_devices->resolveCameraId(s.deviceId) : QString();
-            auto &slot = m_cameras[s.id];
-            if (!slot || slot->deviceId != resolvedCam) {
-                if (slot && slot->camera)
-                    slot->camera->stop();
-                slot = std::make_shared<CameraSlot>();
-                slot->deviceId = resolvedCam;
-
-                QCameraDevice chosen;
-                for (const QCameraDevice &dev : QMediaDevices::videoInputs()) {
-                    if (QString::fromUtf8(dev.id()) == resolvedCam) {
-                        chosen = dev;
-                        break;
-                    }
+            QCameraDevice chosen;
+            for (const QCameraDevice &dev : availableCameras) {
+                if (QString::fromUtf8(dev.id()) == resolvedCam) {
+                    chosen = dev;
+                    break;
                 }
-                if (chosen.isNull() && !QMediaDevices::videoInputs().isEmpty())
-                    chosen = QMediaDevices::defaultVideoInput();
+            }
+            if (chosen.isNull() && !availableCameras.isEmpty())
+                chosen = QMediaDevices::defaultVideoInput();
 
-                if (!chosen.isNull()) {
-                    slot->session = std::make_unique<QMediaCaptureSession>();
-                    slot->sink = std::make_unique<QVideoSink>();
-                    slot->camera = std::make_unique<QCamera>(chosen);
-                    const QCameraFormat fmt = pickBestCameraFormat(chosen);
-                    if (!fmt.isNull())
-                        slot->camera->setCameraFormat(fmt);
-                    slot->session->setCamera(slot->camera.get());
-                    slot->session->setVideoSink(slot->sink.get());
-                    const QString sid = s.id;
-                    connect(slot->sink.get(), &QVideoSink::videoFrameChanged, this,
-                            [this, sid](const QVideoFrame &frame) {
-                                QImage img = frame.toImage();
-                                if (!img.isNull()) {
-                                    if (img.format() != QImage::Format_ARGB32)
-                                        img = img.convertToFormat(QImage::Format_ARGB32);
-                                    m_frames.insert(sid, img);
-                                }
-                            });
-                    connect(slot->camera.get(), &QCamera::errorOccurred, this,
-                            [this](QCamera::Error, const QString &err) { emit captureError(err); });
-                    slot->camera->start();
-                }
+            if (!chosen.isNull()) {
+                const QString camKey = QString::fromUtf8(chosen.id());
+                cameraSourceDevice.insert(s.id, camKey);
+                wantedCameraDevices.insert(camKey, chosen);
             }
         } else if (s.type == SourceItem::Type::MediaClip && !s.filePath.isEmpty()) {
             wantedMedia.insert(s.id);
@@ -321,16 +298,52 @@ void Compositor::syncSources() {
         }
     }
 
+    // Release cameras no longer needed (or in an error state) before opening any new camera devices.
     for (auto it = m_cameras.begin(); it != m_cameras.end();) {
-        if (!wantedCameras.contains(it.key())) {
+        const bool keep = wantedCameraDevices.contains(it.key()) && it.value()->camera &&
+                          it.value()->camera->error() == QCamera::NoError;
+        if (!keep) {
             if (it.value()->camera)
                 it.value()->camera->stop();
-            m_frames.remove(it.key());
             it = m_cameras.erase(it);
         } else {
             ++it;
         }
     }
+
+    for (auto it = wantedCameraDevices.cbegin(); it != wantedCameraDevices.cend(); ++it) {
+        const QString &camKey = it.key();
+        if (m_cameras.contains(camKey))
+            continue;
+        const QCameraDevice &chosen = it.value();
+        auto slot = std::make_shared<CameraSlot>();
+        slot->deviceId = camKey;
+        slot->session = std::make_unique<QMediaCaptureSession>();
+        slot->sink = std::make_unique<QVideoSink>();
+        slot->camera = std::make_unique<QCamera>(chosen);
+        const QCameraFormat fmt = pickBestCameraFormat(chosen);
+        if (!fmt.isNull())
+            slot->camera->setCameraFormat(fmt);
+        slot->session->setCamera(slot->camera.get());
+        slot->session->setVideoSink(slot->sink.get());
+        connect(slot->sink.get(), &QVideoSink::videoFrameChanged, this,
+                [this, camKey](const QVideoFrame &frame) {
+                    auto camIt = m_cameras.find(camKey);
+                    if (camIt == m_cameras.end())
+                        return;
+                    QImage img = frame.toImage();
+                    if (!img.isNull()) {
+                        if (img.format() != QImage::Format_ARGB32)
+                            img = img.convertToFormat(QImage::Format_ARGB32);
+                        camIt.value()->latestFrame = img;
+                    }
+                });
+        connect(slot->camera.get(), &QCamera::errorOccurred, this,
+                [this](QCamera::Error, const QString &err) { emit captureError(err); });
+        m_cameras.insert(camKey, slot);
+        slot->camera->start();
+    }
+    m_cameraSourceDevice = std::move(cameraSourceDevice);
 
     for (auto it = m_media.begin(); it != m_media.end();) {
         if (!wantedMedia.contains(it.key())) {
@@ -353,6 +366,10 @@ QSize Compositor::sourceFrameSize(const QString &sourceId) {
         return {};
     if (src->type == SourceItem::Type::ImageOverlay)
         return loadOverlayImage(src->filePath).size();
+    if (src->type == SourceItem::Type::CameraCapture) {
+        const auto slot = m_cameras.value(m_cameraSourceDevice.value(sourceId));
+        return slot ? slot->latestFrame.size() : QSize();
+    }
     return m_frames.value(sourceId).size();
 }
 
@@ -532,7 +549,13 @@ QImage Compositor::renderNow() {
         if (src.type == SourceItem::Type::ImageOverlay) {
             frame = loadOverlayImage(src.filePath);
         } else {
-            frame = m_frames.value(src.id);
+            if (src.type == SourceItem::Type::CameraCapture) {
+                const auto slot = m_cameras.value(m_cameraSourceDevice.value(src.id));
+                if (slot)
+                    frame = slot->latestFrame;
+            } else {
+                frame = m_frames.value(src.id);
+            }
             if (frame.isNull() && m_syntheticPreview) {
                 if (src.type == SourceItem::Type::ScreenCapture || src.type == SourceItem::Type::WindowCapture)
                     frame = syntheticScreenImage(std::max(320, qRound(dest.width())), std::max(180, qRound(dest.height())));

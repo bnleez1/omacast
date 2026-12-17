@@ -54,6 +54,7 @@ private slots:
 private:
     struct CameraSlot {
         QString deviceId;
+        QImage latestFrame;
         std::unique_ptr<QMediaCaptureSession> session;
         std::unique_ptr<QCamera> camera;
         std::unique_ptr<QVideoSink> sink;
@@ -92,7 +93,9 @@ private:
     QTimer m_timer;
     QImage m_latestFrame;
     QHash<QString, QImage> m_frames;
+    // Keyed by resolved camera device ID so scene switches reuse the active camera without V4L2 contention.
     QHash<QString, std::shared_ptr<CameraSlot>> m_cameras;
+    QHash<QString, QString> m_cameraSourceDevice;
     QHash<QString, std::shared_ptr<MediaSlot>> m_media;
     QHash<QString, CachedImage> m_imageCache;
 };
